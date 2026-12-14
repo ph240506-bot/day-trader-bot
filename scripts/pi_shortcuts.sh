@@ -49,8 +49,8 @@ botedge() {
 botedge2() {
   cd $BOTDIR && rm -f journal/edge2_report.txt
   docker compose exec -d bot sh -c 'python -m bot.edge.round2 > journal/edge2_progress.txt 2>&1' \
-    && echo "Edge search ROUND 2 started (news, earnings, upgrades, overnight, sector pairs, volatility)." \
-    && echo "First run about 1 hour (downloads news). Don't run botupdate until it's done. Check: botedge2result"
+    && echo "Edge search ROUND 2 started (SEC 8-K news + earnings, overnight, sector pairs, volatility)." \
+    && echo "About 15-20 min (downloads SEC filing lists once). Don't run botupdate until it's done. Check: botedge2result"
 }
 botedge2result() {
   R=$BOTDIR/journal/edge2_report.txt; P=$BOTDIR/journal/edge2_progress.txt
@@ -105,7 +105,7 @@ bottemp     live temperature (Ctrl+C to stop)
 botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
-  botedge2 / botedge2result  edge search ROUND 2: news, earnings, upgrades, overnight, sector pairs, SVXY
+  botedge2 / botedge2result  edge search ROUND 2: SEC 8-K news, earnings, overnight, sector pairs, SVXY
   botedge / botedgeresult   THE EDGE SEARCH: 63 strategies + chart markers, 2016-now, strict test (1h first run)
   botnewstest / botnewsresult   replay the small-cap NEWS strategy over months of real headlines
   botcombo    test combinations of the study's markers (choose on first half, judge on second)

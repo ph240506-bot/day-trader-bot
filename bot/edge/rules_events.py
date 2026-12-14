@@ -16,7 +16,7 @@ from .rules_etf import Rule
 from .rules_xs import XRule, _ranked
 from .sim import Book
 
-EARN = re.compile(r"\b(earnings|EPS|results|revenue|sales|guidance|Q[1-4]|quarter(ly)?|beats?|miss(es)?|tops)\b", re.I)
+EARN = re.compile(r"(\b2\.02\b|\b(earnings|EPS|results|revenue|sales|guidance|Q[1-4]|quarter(ly)?|beats?|miss(es)?|tops)\b)", re.I)
 UP = re.compile(r"\bupgrade", re.I)
 DOWN = re.compile(r"\bdowngrade", re.I)
 
@@ -62,17 +62,6 @@ class EData:
 
     def members(self, d):
         return self.x.members[d]
-
-
-def wanted_news(x, min_gap=0.01) -> dict:
-    """{day: [symbols]} to ask the news API about: members that gapped 1%+ at the open."""
-    gap = x.o0 / x.pc - 1
-    out = {}
-    for d, m in enumerate(x.members):
-        hit = [x.syms[i] for i in m if np.isfinite(gap[i, d]) and abs(gap[i, d]) >= min_gap]
-        if hit:
-            out[int(x.days[d])] = hit
-    return out
 
 
 def new_high_flags(daily: pd.DataFrame, x, lookback=252) -> np.ndarray:
@@ -130,17 +119,17 @@ def _yesterday(a):
 
 
 EVENT_RULES: list[XRule] = [
-    XRule("H1", "Gap 2%+ WITH company news -> trade the gap's direction 10:00 to close",
+    XRule("H1", "Gap 2%+ WITH an overnight SEC 8-K -> trade the gap's direction 10:00 to close",
           lambda e: _events(e, _big(e, .02) & e.news, _gap_side(e)), "Chan (2003); news momentum", None, "ls"),
-    XRule("H2", "Same, long side only (up-gaps with news)",
+    XRule("H2", "Same, long side only (up-gaps with an 8-K)",
           lambda e: _events(e, _big(e, .02) & e.news, _gap_side(e), long_only=True), "Chan (2003)", None, "long"),
-    XRule("H3", "Gap 2%+ with NO news -> fade it 10:00 to close",
+    XRule("H3", "Gap 2%+ with NO 8-K -> fade it 10:00 to close",
           lambda e: _events(e, _big(e, .02) & e.queried & ~e.news, -_gap_side(e)), "Chan (2003): no-news reversal",
           None, "ls"),
-    XRule("H4", "No-news gap DOWN 2%+ -> buy 10:00 to close",
+    XRule("H4", "Gap DOWN 2%+ with no 8-K -> buy 10:00 to close",
           lambda e: _events(e, _big(e, .02) & e.queried & ~e.news, -_gap_side(e), long_only=True),
           "Chan (2003)", None, "long"),
-    XRule("H5", "Earnings gap UP 2%+ -> buy 10:00 to close",
+    XRule("H5", "Earnings (8-K 2.02) gap UP 2%+ -> buy 10:00 to close",
           lambda e: _events(e, _big(e, .02) & e.earn, _gap_side(e), long_only=True), "earnings momentum", None,
           "long"),
     XRule("H6", "Earnings gap 2%+ either way -> trade with it 10:00 to close",
@@ -151,11 +140,7 @@ EVENT_RULES: list[XRule] = [
     XRule("H8", "Day after an earnings gap UP -> buy open to close",
           lambda e: _events(e, _yesterday(_big(e, .02) & e.earn), _yesterday(_gap_side(e)), "open", long_only=True),
           "post-earnings drift, day 2", None, "long"),
-    XRule("H9", "Analyst upgrade overnight (gap 1%+) -> buy 10:00 to close",
-          lambda e: _events(e, e.up & ~e.down, 1, long_only=True), "Womack (1996)", None, "long"),
-    XRule("H10", "Long upgrades / short downgrades 10:00 to close",
-          lambda e: _events(e, e.up ^ e.down, np.where(e.up, 1, -1)), "Womack (1996)", None, "ls"),
-    XRule("H11", "Earnings day with a 1%+ gap -> long 10:00 to close (earnings premium)",
+    XRule("H11", "Any earnings morning (8-K 2.02 overnight) -> long 10:00 to close",
           lambda e: _events(e, e.earn, 1, long_only=True), "Frazzini & Lamont: earnings announcement premium",
           None, "long"),
     XRule("I1", "Yesterday's 10 biggest losers -> buy at the open, out at the close",
@@ -278,3 +263,48 @@ def sector_pairs(grids: dict, sectors, cal, at="15:00", flip=False, mult=1.0, co
             trades.append(pnl)
             tdays.append(ci)
     return daily, np.array(trades), np.array(tdays, int)
+
+
+def filings_to_events(filings: dict, x) -> tuple[dict, set, str]:
+    """SEC 8-Ks -> overnight events. A filing belongs to the first session that opens after it, and only if it
+    was filed outside market hours (after the previous 16:00 close). Returns (events {(day, sym): [text]},
+    checked {(day, sym)} = every member day of every stock we have SEC data for, note on time zone)."""
+    from bisect import bisect_right
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    # EDGAR labels acceptance times "Z"; decide from the data whether they are really UTC or New York time:
+    # earnings releases (item 2.02) cluster just after the 16:00 close and before 9:00 in New York.
+    def hours(as_utc):
+        h = []
+        for rows in filings.values():
+            for acc, items in rows:
+                if "2.02" in items:
+                    t = datetime.fromisoformat(acc.replace("Z", "")[:19])
+                    if as_utc:
+                        t = t.replace(tzinfo=timezone.utc).astimezone(ny).replace(tzinfo=None)
+                    h.append(t.hour)
+        return h
+    def score(hs):
+        return sum(1 for v in hs if v in (16, 17, 6, 7, 8)) / max(1, len(hs))
+    as_utc = score(hours(True)) >= score(hours(False))
+    note = f"SEC times read as {'UTC' if as_utc else 'New York time'} ({score(hours(as_utc)):.0%} of earnings 8-Ks land 16-18h/6-9h NY)"
+
+    days = [int(d) for d in x.days]
+    dt = [datetime(d // 10000, d // 100 % 100, d % 100) for d in days]
+    opens = [d + timedelta(hours=9, minutes=30) for d in dt]
+    events = {}
+    for sym, rows in filings.items():
+        for acc, items in rows:
+            t = datetime.fromisoformat(acc.replace("Z", "")[:19])
+            if as_utc:
+                t = t.replace(tzinfo=timezone.utc).astimezone(ny).replace(tzinfo=None)
+            k = bisect_right(opens, t)                          # first session opening after the filing
+            if k >= len(days):
+                continue
+            if k > 0 and t < dt[k - 1] + timedelta(hours=16):   # filed during the previous session: not overnight
+                continue
+            events.setdefault((days[k], sym), []).append(f"8-K items {items}")
+    have = set(filings)
+    checked = {(int(x.days[d]), x.syms[i]) for d, m in enumerate(x.members) for i in m if x.syms[i] in have}
+    return events, checked, note

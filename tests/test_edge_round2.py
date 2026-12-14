@@ -15,8 +15,8 @@ from test_edge import _xs_world                                                 
 import bot.edge.fetch as F                                                         # noqa: E402
 from bot.edge.grid import build_grid                                               # noqa: E402
 from bot.edge.rules_etf import Ctx                                                 # noqa: E402
-from bot.edge.rules_events import (EVENT_RULES, EData, _events, i_overnight,       # noqa: E402
-                                   make_vol_rules, new_high_flags, sector_pairs, wanted_news)
+from bot.edge.rules_events import (EVENT_RULES, EData, _events, filings_to_events,  # noqa: E402
+                                   i_overnight, make_vol_rules, new_high_flags, sector_pairs)
 from bot.edge.rules_xs import XData                                                # noqa: E402
 from bot.edge.run import decide, etf_cost, xs_hyps                                 # noqa: E402
 
@@ -45,14 +45,24 @@ def test_news_flags_and_classification(small):
     assert not e.queried[5, k]                                   # never asked: can't count as "no news"
 
 
-def test_wanted_news_only_1pct_gaps(small):
+def test_filings_become_overnight_events(small):
     _, _, x = small
-    w = wanted_news(x)
-    gap = x.o0 / x.pc - 1
-    for day, syms in list(w.items())[:50]:
-        d = int(np.where(x.days == day)[0][0])
-        for s in syms:
-            assert abs(gap[x.syms.index(s), d]) >= 0.01
+    days = [int(d) for d in x.days]
+    k = next(i for i in range(5, len(days)) if days[i] - days[i - 1] == 1)     # two consecutive weekdays
+    d0, d1 = days[k - 1], days[k]
+    ds = lambda d: f"{d // 10000}-{d // 100 % 100:02d}-{d % 100:02d}"
+    sym = x.syms[0]
+    filings = {sym: [(f"{ds(d0)}T16:10:00.000Z", "2.02,9.01"),        # after the close -> next session
+                     (f"{ds(d1)}T07:30:00.000Z", "8.01"),             # pre-market -> same session
+                     (f"{ds(d1)}T11:00:00.000Z", "5.02")],            # during the session -> not overnight
+               x.syms[1]: [(f"{ds(days[k + 3])}T16:30:00.000Z", "2.02")] * 3}
+    ev, checked, note = filings_to_events(filings, x)
+    assert "New York" in note                                         # earnings at 16:xx reads as NY time
+    assert sorted(ev[(d1, sym)]) == ["8-K items 2.02,9.01", "8-K items 8.01"]
+    assert (d0, sym) not in ev and (days[k + 1], sym) not in ev
+    assert (d1, sym) in checked and not any(s == x.syms[2] for _, s in checked)
+    e = EData(x, ev, checked=checked)
+    assert e.earn[0, k] and e.news[0, k]
 
 
 def test_events_weights_and_hedge(small):
@@ -128,13 +138,13 @@ def test_planted_news_momentum_found_and_noise_not():
             if np.isfinite(gap[i, d]) and abs(gap[i, d]) >= 0.02 and rng.random() < 0.5:
                 news[(int(x.days[d]), x.syms[i])] = ["Company announces deal"]
                 x.close[i, d] *= 1 + 0.006 * np.sign(gap[i, d])
-    checked = {(int(day), s) for day, ss in wanted_news(x).items() for s in ss}
+    checked = {(int(x.days[d]), x.syms[i]) for d, m in enumerate(x.members) for i in m}
     e = EData(x, news, checked=checked)
-    hyps = xs_hyps(e, [r for r in EVENT_RULES if r.id in ("H1", "H3", "H9")], log=lambda s: None)
+    hyps = xs_hyps(e, [r for r in EVENT_RULES if r.id in ("H1", "H5", "H11")], log=lambda s: None)
     decide(hyps)
     h1 = next(h for h in hyps if h.id == "H1")
     assert h1.edge and h1.hold["mean_bp"] > 0, (h1.dev, h1.hold)
-    assert not next(h for h in hyps if h.id == "H9").edge          # no upgrades planted
+    assert not any(h.edge for h in hyps if h.id != "H1")           # no earnings were planted
 
 
 # ------------------------------------------------------------------ the whole round-2 run, faked
@@ -149,19 +159,21 @@ def test_round2_full_run(monkeypatch, tmp_path):
     monkeypatch.setattr(F, "SECTORS", ["XLK", "XLF"])
     calls = {"n": 0}
 
-    class FakeNews:
-        def __init__(self, *a, **k):
-            pass
+    def fake_sec(self, syms, ua):
+        calls["n"] += 1
+        assert "@" in ua
+        rng = np.random.default_rng(0)
+        out = {}
+        for s in list(syms)[:-3]:                                         # a few with no SEC match
+            rows = []
+            for y in range(2016, 2027):
+                for m in (2, 5, 8, 11):
+                    rows.append((f"{y}-{m:02d}-{rng.integers(1, 28):02d}T16:05:00.000Z", "2.02,9.01"))
+            out[s] = rows
+        return out
 
-        def get_news(self, req):
-            calls["n"] += 1
-            syms = req.symbols.split(",") if isinstance(req.symbols, str) else list(req.symbols)
-            items = [SimpleNamespace(symbols=[syms[0]], headline=f"{syms[0]} Q2 earnings beat"),
-                     SimpleNamespace(symbols=syms[:10], headline="Stocks moving premarket")]   # roundup: ignored
-            return SimpleNamespace(data={"news": items})
-
-    import alpaca.data.historical.news as N
-    monkeypatch.setattr(N, "NewsClient", FakeNews)
+    monkeypatch.setattr(F.Fetcher, "sec_8k", fake_sec)
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "me@example.com")
     monkeypatch.setenv("EDGE_DIR", str(tmp_path))
     monkeypatch.setenv("EDGE_XS_TOP", "32")
     monkeypatch.setenv("ALPACA_API_KEY", "x")
@@ -171,8 +183,28 @@ def test_round2_full_run(monkeypatch, tmp_path):
     assert "ROUND 2" in rep and "STILL RUNNING" not in rep
     for rid in ("H1", "H7", "H11", "I1", "I3", "I4", "J1", "K1"):
         assert f"  {rid}" in rep, rid
-    assert "earnings" in rep and calls["n"] > 100
-    n_first = calls["n"]
-    R2.main()                                                    # second run: news from the cache
-    assert calls["n"] == n_first
+    assert "earnings (item 2.02)" in rep and "New York time" in rep and calls["n"] == 1
+    h11 = next(ln for ln in rep.splitlines() if ln.startswith("  H11"))
+    assert "n/a" not in h11                                      # earnings events exist in 2016-2021 now
+    R2.main()
     assert (tmp_path / "edge2_report.txt").read_text().splitlines()[1:] == rep.splitlines()[1:]
+
+
+def test_xs_cache_hit_when_window_starts_before_history(monkeypatch, tmp_path):
+    """Stocks in the top 150 from Jan 2016 ask for data from Dec 2015, which Alpaca doesn't have. That
+    must still count as cached (the bug that made the first runs take 2-3 hours)."""
+    from datetime import date as _d
+    bars = make_bars(seed=1, start=_d(2016, 1, 4), end=_d(2016, 6, 30), minutes=30, steps_per_min=1)
+    calls = {"n": 0}
+
+    def fake(self, sym, tf, s, e, adj):
+        calls["n"] += 1
+        df = bars[(bars.index >= pd.Timestamp(s)) & (bars.index < pd.Timestamp(e))]
+        return df.assign(symbol=sym).set_index("symbol", append=True).swaplevel(0, 1)
+
+    monkeypatch.setattr(F.Fetcher, "_stock", fake)
+    monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    fx = F.Fetcher("k", "s", str(tmp_path), log=lambda s: None)
+    fx.xs_bars("AAA", _d(2015, 12, 5), _d(2016, 6, 28))
+    fx.xs_bars("AAA", _d(2015, 12, 5), _d(2016, 6, 28))
+    assert calls["n"] == 1

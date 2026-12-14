@@ -1,9 +1,9 @@
-"""Edge search round 2: events (news, earnings, upgrades), yesterday's context, overnight hold, sector
+"""Edge search round 2: events (SEC 8-K filings, earnings), yesterday's context, overnight hold, sector
 snap-back vs SPY, volatility (SVXY). Same rules as round 1: settings fixed in advance, qualify on
 2016-2021, judged once on 2022-now with Holm, both halves positive, survives double costs.
 
     python -m bot.edge.round2      (Pi: botedge2, then botedge2result)
-Reuses round 1's cache; new downloads: SVXY bars and overnight news for stocks that gapped 1%+ (~30-60 min).
+Reuses round 1's cache; new downloads: SVXY bars and SEC 8-K filing lists (~10 min).
 """
 import os
 import time
@@ -13,7 +13,8 @@ import numpy as np
 
 from .grid import build_grid, int_day
 from .rules_etf import Ctx
-from .rules_events import EVENT_RULES, OVERNIGHT, EData, make_vol_rules, new_high_flags, sector_pairs, wanted_news
+from .rules_events import (EVENT_RULES, OVERNIGHT, EData, filings_to_events, make_vol_rules, new_high_flags,
+                           sector_pairs)
 from .rules_xs import XData
 from .run import SPLIT, Hyp, Series, decide, etf_cost, etf_hyps, render, save_json, xs_hyps
 
@@ -85,7 +86,7 @@ def main():
     meta["data"].append(f"Index + {len([s for s in SECTORS if s in grids])} sector ETFs, 5-min bars {cal[0]}..{cal[-1]}.")
     log(write(hyps, decide(hyps), final=False))
 
-    log("Part 2/2: large caps + overnight news (first run ~30-60 min for the news)...")
+    log("Part 2/2: large caps + SEC filings...")
     daily = fx.daily_all(fx.stock_list())
     members, span = pick_universe(daily, top=top)
     x = XData(cal, members)
@@ -96,14 +97,21 @@ def main():
     x.finish()
     nh = new_high_flags(daily, x)
     del daily
-    wanted = wanted_news(x)
-    log(f"  asking for overnight news on {sum(map(len, wanted.values()))} stock-days that gapped 1%+...")
-    news, checked = fx.news_overnight(wanted, cal)
-    e = EData(x, news, nh, checked)
+    ua = os.getenv("SEC_USER_AGENT", "") or (f"day-trader-bot {os.getenv('SEC_CONTACT_EMAIL', '')}"
+                                             if os.getenv("SEC_CONTACT_EMAIL") else "")
+    if not ua:
+        log("STOPPED before the news ideas: SEC_CONTACT_EMAIL (or SEC_USER_AGENT) isn't set in .env.")
+        meta["notes"].append("News ideas skipped: no SEC contact in .env.")
+        log(write(hyps, decide(hyps), final=True))
+        return
+    log(f"  SEC 8-K filings for {len(x.syms)} companies (first run ~10 min)...")
+    events, checked, tz_note = filings_to_events(fx.sec_8k(x.syms, ua), x)
+    e = EData(x, events, nh, checked)
     n_q = int(e.queried.sum())
-    meta["data"].append(f"Large caps: top {top} a day ({len(span)} stocks), 30-min bars. News checked for "
-                        f"{n_q} gaps of 1%+: company news on {int(e.news.sum())} ({e.news.sum() / max(n_q, 1):.0%}), "
-                        f"earnings {int(e.earn.sum())}, upgrades {int(e.up.sum())}, downgrades {int(e.down.sum())}.")
+    meta["data"].append(f"Large caps: top {top} a day ({len(span)} stocks), 30-min bars. SEC data for "
+                        f"{len({k[1] for k in checked})} of them: overnight 8-Ks on {int(e.news.sum())} stock-days, "
+                        f"earnings (item 2.02) {int(e.earn.sum())}.")
+    meta["data"].append(tz_note + ".")
     hyps += xs_hyps(e, EVENT_RULES, log=log)
     if fx.failures:
         meta["notes"].append(f"Downloads that failed after 4 tries: {len(fx.failures)}, e.g. {', '.join(fx.failures[:5])}")

@@ -201,8 +201,9 @@ class Fetcher:
         path = os.path.join(self.cache, f"xs{minutes}", f"{sym}.npz")
         want_end = min(datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=1), self.end)
         have = load_bars(path) if os.path.exists(path) else pd.DataFrame()
+        start = max(start, START)                       # history starts here: older can't be in the cache
         s = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
-        if len(have) and have.index.min() <= s + timedelta(days=5):
+        if len(have) and have.index.min() <= s + timedelta(days=7):
             if have.index.max() >= want_end - timedelta(days=4):
                 return have
             s = have.index.max() + timedelta(minutes=1)
@@ -217,72 +218,69 @@ class Fetcher:
             return load_bars(path)
         return out
 
-    # ------------------------------------------------------------------ news (round 2)
-    def news_overnight(self, wanted: dict, cal) -> dict:
-        """Company news between the previous session's close (16:00 ET) and 9:30 ET, for the (day -> symbols)
-        in `wanted`. Returns ({(day, symbol): [headlines]}, {(day, symbol) actually checked}); only articles
-        tagged with <= 3 symbols count
-        (roundups that tag dozens of stocks are not company news). Cached by month."""
+    # ------------------------------------------------------------------ SEC 8-K filings (round 2)
+    def sec_8k(self, symbols, user_agent: str) -> dict:
+        """{symbol: [(acceptanceDateTime string, items)]} for every 8-K / 8-K/A since 2015, from EDGAR's
+        per-company submissions files. Cached per company for a week. Symbols with no SEC match are left out."""
         import json
-        from zoneinfo import ZoneInfo
+        import urllib.request
+        import gzip
 
-        from alpaca.data.historical.news import NewsClient
-        from alpaca.data.requests import NewsRequest
-        ny = ZoneInfo("America/New_York")
-        client = NewsClient(self.key, self.secret)
-        cal = [int(x) for x in cal]
-        prev = {cal[k]: cal[k - 1] for k in range(1, len(cal))}
-        out, checked, months = {}, set(), {}
-        for day in sorted(wanted):
-            months.setdefault(day // 100, []).append(day)
-        this_month = self.end.year * 100 + self.end.month
-        for n_m, (ym, days) in enumerate(sorted(months.items()), 1):
-            path = os.path.join(self.cache, "news", f"{ym}.json")
-            cache = {"q": {}, "h": {}}
-            if os.path.exists(path):
-                with open(path) as f:
-                    cache = json.load(f)
-            changed = False
-            for day in days:
-                syms = sorted(set(wanted[day]))
-                done = set(cache["q"].get(str(day), []))
-                todo = [s for s in syms if s not in done]
-                if todo and day in prev:
-                    pd_ = int_to_date(prev[day])
-                    t0 = datetime(pd_.year, pd_.month, pd_.day, 16, 0, tzinfo=ny)
-                    d_ = int_to_date(day)
-                    t1 = datetime(d_.year, d_.month, d_.day, 9, 30, tzinfo=ny)
-                    old_gap = self.gap
-                    self.gap = 0.5
-                    res = self._get(f"news {day}", lambda: client.get_news(NewsRequest(
-                        symbols=",".join(todo), start=t0, end=t1, limit=None, include_content=False)))
-                    self.gap = old_gap
-                    if res is None:
-                        continue
-                    items = res.data.get("news", []) if hasattr(res, "data") else []
-                    hd = cache["h"].setdefault(str(day), {})
-                    for it in items:
-                        tagged = [x.upper() for x in (it.symbols or [])]
-                        if len(tagged) > 3:
-                            continue
-                        for s_ in tagged:
-                            if s_ in todo:
-                                hd.setdefault(s_, []).append((it.headline or "")[:160])
-                    cache["q"][str(day)] = sorted(done | set(todo))
-                    changed = True
-                asked = set(cache["q"].get(str(day), []))
-                checked |= {(day, s_) for s_ in syms if s_ in asked}
-                for s_, heads in cache["h"].get(str(day), {}).items():
-                    if s_ in syms:
-                        out[(day, s_)] = heads
-            if changed:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path + ".tmp", "w") as f:
-                    json.dump(cache, f)
-                os.replace(path + ".tmp", path)
-            if n_m % 6 == 0 or n_m == len(months):
-                self.log(f"  news: {n_m}/{len(months)} months")
-        return out, checked
+        def get(url):
+            time.sleep(0.15)                                   # SEC asks for <= 10 requests a second
+            for attempt in range(3):
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept-Encoding": "gzip"})
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        raw = r.read()
+                        raw = gzip.decompress(raw) if r.headers.get("Content-Encoding") == "gzip" else raw
+                        return json.loads(raw)
+                except Exception as e:
+                    if attempt == 2:
+                        self.failures.append(f"SEC {url[-40:]}: {str(e)[:60]}")
+                        return None
+                    time.sleep(3 * (attempt + 1))
+
+        base = os.path.join(self.cache, "sec")
+        os.makedirs(base, exist_ok=True)
+        tick_path = os.path.join(base, "company_tickers.json")
+        if os.path.exists(tick_path) and time.time() - os.path.getmtime(tick_path) < 7 * 86400:
+            tickers = json.load(open(tick_path))
+        else:
+            tickers = get("https://www.sec.gov/files/company_tickers.json") or {}
+            if tickers:
+                json.dump(tickers, open(tick_path, "w"))
+        cik = {str(v["ticker"]).upper().replace("-", "."): int(v["cik_str"]) for v in tickers.values()}
+        out = {}
+        syms = sorted(symbols)
+        for n, sym in enumerate(syms, 1):
+            c = cik.get(sym.upper())
+            if c is None:
+                continue
+            path = os.path.join(base, f"{c}.json")
+            if os.path.exists(path) and time.time() - os.path.getmtime(path) < 7 * 86400:
+                out[sym] = [tuple(r) for r in json.load(open(path))]
+                continue
+            sub = get(f"https://data.sec.gov/submissions/CIK{c:010d}.json")
+            if not sub:
+                continue
+            blocks = [sub.get("filings", {}).get("recent", {})]
+            for f in sub.get("filings", {}).get("files", []):
+                if f.get("filingTo", "9999") >= "2015-01-01":
+                    older = get(f"https://data.sec.gov/submissions/{f['name']}")
+                    if older:
+                        blocks.append(older)
+            rows = []
+            for b in blocks:
+                for form, acc, items in zip(b.get("form", []), b.get("acceptanceDateTime", []), b.get("items", [])):
+                    if form in ("8-K", "8-K/A") and acc >= "2015":
+                        rows.append((acc, items or ""))
+            json.dump(rows, open(path + ".tmp", "w"))
+            os.replace(path + ".tmp", path)
+            out[sym] = rows
+            if n % 50 == 0:
+                self.log(f"  SEC filings: {n}/{len(syms)} companies")
+        return out
 
     # ------------------------------------------------------------------ crypto
     def crypto_bars(self, sym: str) -> pd.DataFrame:

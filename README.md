@@ -128,8 +128,10 @@ Data: Alpaca whole-market (SIP) history, cached in `journal/edge_cache` (about 1
 are missing, so long-only stock ideas are scored against the average stock.
 
 Round 1 (63 ideas): nothing qualified. `botedge2` runs round 2 under the same rules: 20 event and
-relationship ideas (news vs no-news gaps, earnings day and day after, analyst upgrades, yesterday's
-losers/winners, 1-year highs, the overnight hold, sector-vs-SPY snap-back, short volatility via SVXY).
+relationship ideas (gaps with vs without an overnight SEC 8-K, earnings day and day after from 8-K item
+2.02, yesterday's losers/winners, 1-year highs, the overnight hold, sector-vs-SPY snap-back, short
+volatility via SVXY). Alpaca's news API returned nothing before 2026 on this account, so events come
+from SEC EDGAR (needs SEC_CONTACT_EMAIL in .env).
 
 ## Small-cap catalyst mode (experimental, paper only)
 
