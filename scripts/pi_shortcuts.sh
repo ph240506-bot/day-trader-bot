@@ -46,6 +46,21 @@ botedge() {
     && echo "Edge search started in the background. First run about 1 hour (it downloads 10 years of data);" \
     && echo "reruns about 10 min. Don't run botupdate until it's done. Check on it with: botedgeresult"
 }
+botedge3() {
+  cd $BOTDIR && rm -f journal/edge3_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round3 > journal/edge3_progress.txt 2>&1' \
+    && echo "Edge search ROUND 3 started (crypto new listings, altcoins, US micro-caps)." \
+    && echo "First run about 30-40 min (Binance + micro-cap downloads). Don't run botupdate until done. Check: botedge3result"
+}
+botedge3result() {
+  R=$BOTDIR/journal/edge3_report.txt; P=$BOTDIR/journal/edge3_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 3 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else
+    [ -f $R ] && cat $R && echo
+    echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 botedge2() {
   cd $BOTDIR && rm -f journal/edge2_report.txt
   docker compose exec -d bot sh -c 'python -m bot.edge.round2 > journal/edge2_progress.txt 2>&1' \
@@ -105,6 +120,7 @@ bottemp     live temperature (Ctrl+C to stop)
 botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
+  botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps
   botedge2 / botedge2result  edge search ROUND 2: SEC 8-K news, earnings, overnight, sector pairs, SVXY
   botedge / botedgeresult   THE EDGE SEARCH: 63 strategies + chart markers, 2016-now, strict test (1h first run)
   botnewstest / botnewsresult   replay the small-cap NEWS strategy over months of real headlines

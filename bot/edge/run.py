@@ -262,7 +262,7 @@ def render(hyps: list[Hyp], cands: list[Hyp], meta: dict) -> str:
     xs = [h for h in hyps if h.kind == "xs-long"]
     if xs:
         L.append("")
-        L.append("Large caps: long-only ideas are scored minus the average stock over the same window ("
+        L.append("Long-only stock/coin ideas are scored minus the average of their universe over the same window ("
                  f"avg {np.mean([getattr(h, 'bench_bp', 0) for h in xs]):.1f} bp/trade-day).")
     for line in meta.get("notes", []):
         L.append(line)

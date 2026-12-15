@@ -149,7 +149,7 @@ class Fetcher:
                       and str(getattr(a.exchange, "value", a.exchange)).upper() in major
                       and not looks_like_fund(getattr(a, "name", "")))
 
-    def daily_all(self, symbols: list[str], keep_per_year: int = 1000) -> pd.DataFrame:
+    def daily_all(self, symbols: list[str], keep_per_year: int = 1000, select=None) -> pd.DataFrame:
         """Daily close and volume, long format (symbol, day, close, volume). Every stock is cached; only each
         year's `keep_per_year` most-traded (by 90th-percentile dollar volume) are returned, which is a
         generous superset of any day's top 150 and keeps memory small."""
@@ -185,8 +185,11 @@ class Fetcher:
                                     close=yr["close"].to_numpy(np.float32), volume=yr["volume"].to_numpy(np.float32))
                 os.replace(tmp, path)
                 self.log(f"  daily bars {y}: {yr['symbol'].nunique()} stocks")
-            dv = (yr["close"] * yr["volume"]).groupby(yr["symbol"]).quantile(0.9)
-            keep = set(dv.nlargest(keep_per_year).index)
+            if select is not None:
+                keep = set(select(yr))
+            else:
+                dv = (yr["close"] * yr["volume"]).groupby(yr["symbol"]).quantile(0.9)
+                keep = set(dv.nlargest(keep_per_year).index)
             yr = yr[yr["symbol"].isin(keep)]
             yr["symbol"] = yr["symbol"].astype("category")
             frames.append(yr)
@@ -196,6 +199,52 @@ class Fetcher:
         out = pd.concat([f.drop(columns="symbol") for f in frames], ignore_index=True)
         out["symbol"] = union_categoricals([f["symbol"] for f in frames])      # ~3M rows: no string copies
         return out
+
+    def daily_ohlc(self, symbols: list[str]) -> pd.DataFrame:
+        """Split-adjusted daily open/close/volume (for open-to-close returns) for `symbols`, cached per year.
+        A rerun only fetches symbols a year's file hasn't asked about yet."""
+        frames, this_year = [], self.end.year
+        want = sorted(set(symbols))
+        for y in range(START.year, this_year + 1):
+            path = os.path.join(self.cache, "dailyohlc", f"{y}.npz")
+            asked, parts = set(), []
+            if os.path.exists(path):
+                z = np.load(path, allow_pickle=False)
+                asked = set(z["asked"].astype(str))
+                stale = y == this_year and time.time() - os.path.getmtime(path) > 6 * 3600
+                if stale:
+                    asked = set()
+                else:
+                    parts.append(pd.DataFrame({"symbol": z["symbol"].astype(str), "day": z["day"], "open": z["open"],
+                                               "close": z["close"], "volume": z["volume"]}))
+            todo = [s_ for s_ in want if s_ not in asked]
+            s0 = datetime(y, 1, 1, tzinfo=timezone.utc)
+            e0 = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc), self.end)
+            for k in range(0, len(todo), 200):
+                chunk = todo[k:k + 200]
+                df = self._get(f"ohlc {y} {chunk[0]}..", lambda: self._stock(chunk, self._tf("day"), s0, e0, "split"))
+                if df is None or df.empty:
+                    continue
+                d = df.reset_index()
+                ts = pd.DatetimeIndex(d["timestamp"]).tz_convert("America/New_York")
+                parts.append(pd.DataFrame({"symbol": d["symbol"].astype(str),
+                                           "day": ts.year * 10000 + ts.month * 100 + ts.day,
+                                           "open": d["open"].astype(np.float32), "close": d["close"].astype(np.float32),
+                                           "volume": d["volume"].astype(np.float32)}))
+            if not parts:
+                continue
+            yr = pd.concat(parts, ignore_index=True).drop_duplicates(["symbol", "day"], keep="last")
+            if todo:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                np.savez_compressed(path + ".tmp.npz", symbol=yr["symbol"].to_numpy(str), day=yr["day"].to_numpy(np.int64),
+                                    open=yr["open"].to_numpy(np.float32), close=yr["close"].to_numpy(np.float32),
+                                    volume=yr["volume"].to_numpy(np.float32),
+                                    asked=np.array(sorted(asked | set(todo)), dtype=str))
+                os.replace(path + ".tmp.npz", path)
+                self.log(f"  micro-cap daily bars {y}: {yr['symbol'].nunique()} stocks")
+            frames.append(yr[yr["symbol"].isin(set(want))])
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+            columns=["symbol", "day", "open", "close", "volume"])
 
     def xs_bars(self, sym: str, start: date, end: date, minutes: int = 30) -> pd.DataFrame:
         path = os.path.join(self.cache, f"xs{minutes}", f"{sym}.npz")

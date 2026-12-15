@@ -133,6 +133,10 @@ relationship ideas (gaps with vs without an overnight SEC 8-K, earnings day and 
 volatility via SVXY). Alpaca's news API returned nothing before 2026 on this account, so events come
 from SEC EDGAR (needs SEC_CONTACT_EMAIL in .env).
 
+Round 2 (18 ideas): nothing qualified. `botedge3` runs round 3 on niches too small for big funds:
+crypto new listings (Binance public data incl. delisted coins), altcoins day to day (top 50), and US
+micro-caps ($1-20, $0.5-10M a day). No exchange account needed for the research.
+
 ## Small-cap catalyst mode (experimental, paper only)
 
 A second, separate engine (`bot/smallcap/`) that reacts to news within about a second:
