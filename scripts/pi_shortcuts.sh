@@ -46,6 +46,18 @@ botedge() {
     && echo "Edge search started in the background. First run about 1 hour (it downloads 10 years of data);" \
     && echo "reruns about 10 min. Don't run botupdate until it's done. Check on it with: botedgeresult"
 }
+botshortcheck() {
+  cd $BOTDIR && rm -f journal/shortcheck_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.shortcheck > journal/shortcheck_progress.txt 2>&1' \
+    && echo "Reality check started: shorting new listings with real perps, funding, stops and sizing." \
+    && echo "About 15-25 min the first time. Check: botshortresult"
+}
+botshortresult() {
+  R=$BOTDIR/journal/shortcheck_report.txt; P=$BOTDIR/journal/shortcheck_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "The reality check crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ]; then cat $R
+  else echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null; fi
+}
 botedge3() {
   cd $BOTDIR && rm -f journal/edge3_report.txt
   docker compose exec -d bot sh -c 'python -m bot.edge.round3 > journal/edge3_progress.txt 2>&1' \
@@ -120,6 +132,7 @@ bottemp     live temperature (Ctrl+C to stop)
 botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
+  botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps
   botedge2 / botedge2result  edge search ROUND 2: SEC 8-K news, earnings, overnight, sector pairs, SVXY
   botedge / botedgeresult   THE EDGE SEARCH: 63 strategies + chart markers, 2016-now, strict test (1h first run)

@@ -11,6 +11,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
@@ -48,6 +49,7 @@ class Binance:
         if wait > 0:
             time.sleep(wait)
         self._last = time.time()
+        url = urllib.parse.quote(url, safe=":/?&=%")         # coins with non-ASCII names
         req = urllib.request.Request(url, headers={"User-Agent": "day-trader-bot research"})
         with urllib.request.urlopen(req, timeout=30) as r:
             raw = r.read()
