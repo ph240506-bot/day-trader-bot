@@ -142,13 +142,22 @@ class Binance:
         return rows
 
     def _s3_keys(self, prefix: str) -> list[str]:
-        xml = self._try(f"{S3}?prefix={prefix}")
-        if not xml:
-            return []
-        root = ET.fromstring(xml)
-        ns = {"s": root.tag[1:root.tag.index("}")]} if root.tag.startswith("{") else {}
-        q = (lambda t: f"s:{t}") if ns else (lambda t: t)
-        return [c.findtext(q("Key"), "", ns) for c in root.findall(q("Contents"), ns)]
+        """Every key under prefix (S3 lists 1,000 per page; follows the marker past that)."""
+        keys, marker = [], ""
+        for _ in range(50):
+            url = f"{S3}?prefix={prefix}" + (f"&marker={urllib.parse.quote(marker, safe='')}" if marker else "")
+            xml = self._try(url)
+            if not xml:
+                break
+            root = ET.fromstring(xml)
+            ns = {"s": root.tag[1:root.tag.index("}")]} if root.tag.startswith("{") else {}
+            q = (lambda t: f"s:{t}") if ns else (lambda t: t)
+            page = [c.findtext(q("Key"), "", ns) for c in root.findall(q("Contents"), ns)]
+            keys += page
+            if (root.findtext(q("IsTruncated"), "false", ns) or "").lower() != "true" or not page:
+                break
+            marker = page[-1]
+        return keys
 
     def first_hours(self, sym: str) -> dict:
         """The coin's first ~1000 hourly candles (its listing period)."""

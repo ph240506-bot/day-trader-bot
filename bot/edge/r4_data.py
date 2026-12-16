@@ -24,6 +24,7 @@ import numpy as np
 from .crypto_data import Binance, VISION
 
 FAPI = ["https://fapi.binance.com"]
+FUTURES_START = 1567296000000          # 2019-09-01, before Binance USDT-M perps began
 HL = "https://api.hyperliquid.xyz/info"
 CMS = ("https://www.binance.com/bapi/composite/v1/public/cms/article/list/query"
        "?type=1&catalogId=161&pageNo={page}&pageSize=50")
@@ -158,21 +159,51 @@ class R4Data:
                             rows.append(parts)
         return rows
 
+    def _monthly_zip_keys(self, prefix):
+        return sorted(k for k in self.bn._s3_keys(prefix) if k.endswith(".zip"))
+
     def perp_daily(self, sym) -> dict:
-        p = self._path(f"perp1d_{sym}.npz")
+        """Daily USDT-M perp candles: Binance's monthly archive files (complete history), then the REST API for
+        the months after the last file. (Asking the REST API from time 0 only returned recent candles.)"""
+        p = self._path(f"perp1d_v2_{sym}.npz")
         if os.path.exists(p) and time.time() - os.path.getmtime(p) < 20 * 3600:
             return dict(np.load(p))
-        arr = self._paged_klines([h + "/fapi/v1/klines" for h in FAPI], sym, "1d", DAY)
+        rows = self._zip_rows(self._monthly_zip_keys(f"data/futures/um/monthly/klines/{sym}/1d/"))
+        last = max((int(r[0]) for r in rows), default=FUTURES_START - DAY)
+        start = last + DAY
+        for _ in range(50):
+            got = self._klines([h + "/fapi/v1/klines" for h in FAPI], sym, "1d", start)
+            if not got:
+                break
+            rows += [g for g in got if int(g[0]) > last]
+            if len(got) < 1000:
+                break
+            start = int(got[-1][0]) + DAY
+        rows = {int(r[0]): r for r in rows}
+        done = [rows[k] for k in sorted(rows) if k + DAY <= time.time() * 1000]
+        arr = Binance._rows_to_arrays(done)
         if len(arr["t"]):
             self._save_arr(p, arr)
         return arr
 
     def funding(self, sym) -> dict:
-        """Full funding history {t: ms array, r: rate array}."""
-        p = self._path(f"funding_{sym}.npz")
+        """Full funding history {t: ms array, r: rate array}: monthly archive files, then the REST API from the
+        last archived print with an explicit start time."""
+        p = self._path(f"funding_v2_{sym}.npz")
         if os.path.exists(p) and time.time() - os.path.getmtime(p) < 20 * 3600:
             return dict(np.load(p))
-        t, r, start = [], [], 0
+        got_rows = {}
+        for k in self._monthly_zip_keys(f"data/futures/um/monthly/fundingRate/{sym}/"):
+            raw = self._get(f"{VISION}/{k}", binary=True)
+            if not raw:
+                continue
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                for name in z.namelist():
+                    for line in z.read(name).decode().splitlines():
+                        q = line.split(",")
+                        if q and q[0].strip().isdigit():
+                            got_rows[int(q[0])] = float(q[-1])
+        start = (max(got_rows) + 1) if got_rows else FUTURES_START
         for _ in range(100):
             raw = None
             for h in FAPI:
@@ -180,32 +211,30 @@ class R4Data:
                 if raw is not None:
                     break
             got = json.loads(raw) if raw else []
+            got = [x for x in got if int(x["fundingTime"]) >= start]
             if not got:
                 break
-            t += [int(x["fundingTime"]) for x in got]
-            r += [float(x["fundingRate"]) for x in got]
+            for x in got:
+                got_rows[int(x["fundingTime"])] = float(x["fundingRate"])
             if len(got) < 1000:
                 break
-            start = t[-1] + 1
-        if not t:                                       # REST blocked: monthly files
-            keys = sorted(k for k in self.bn._s3_keys(f"data/futures/um/monthly/fundingRate/{sym}/") if k.endswith(".zip"))
-            for k in keys:
-                raw = self._get(f"{VISION}/{k}", binary=True)
-                if not raw:
-                    continue
-                with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                    for name in z.namelist():
-                        for line in z.read(name).decode().splitlines():
-                            q = line.split(",")
-                            if q and q[0].isdigit():
-                                t.append(int(q[0]))
-                                r.append(float(q[-1]))
-        arr = {"t": np.array(t, np.int64), "r": np.array(r, float)}
+            start = max(int(x["fundingTime"]) for x in got) + 1
+        t = np.array(sorted(got_rows), np.int64)
+        arr = {"t": t, "r": np.array([got_rows[int(x)] for x in t], float)}
         if len(t):
-            order = np.argsort(arr["t"])
-            arr = {k: v[order] for k, v in arr.items()}
             self._save_arr(p, arr)
         return arr
+
+    def coverage(self, arrs: dict) -> str:
+        """'BTCUSDT 2019-09..2026-12 (6,812)' style summary for the report."""
+        parts = []
+        for sym, a in arrs.items():
+            if not len(a["t"]):
+                parts.append(f"{sym} none")
+                continue
+            f = lambda ms: datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m")
+            parts.append(f"{sym} {f(a['t'][0])}..{f(a['t'][-1])} ({len(a['t']):,})")
+        return "; ".join(parts)
 
     # ------------------------------------------------------------------ Binance spot
     def spot_hours(self, sym) -> dict:

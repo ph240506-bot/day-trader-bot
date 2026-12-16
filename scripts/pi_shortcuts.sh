@@ -62,6 +62,21 @@ botedge4result() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+botedge4b() {
+  cd $BOTDIR && rm -f journal/edge4b_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round4b > journal/edge4b_progress.txt 2>&1' \
+    && echo "Edge search ROUND 4b started: the @italian_founder reel (IBS, Turnaround Tuesday, 12-month momentum," \
+    && echo "USD/JPY breakout) + funding ideas on fixed data. ~20-40 min. Check: botedge4bresult"
+}
+botedge4bresult() {
+  R=$BOTDIR/journal/edge4b_report.txt; P=$BOTDIR/journal/edge4b_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 4b crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else
+    [ -f $R ] && cat $R && echo
+    echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -152,6 +167,7 @@ botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
   botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
+  botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps

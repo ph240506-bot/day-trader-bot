@@ -181,3 +181,8 @@ to `flashlab/.env`, then `./run.sh`.
 S1-S6 test the "stop hunt then reverse" setups popular on Instagram (incl. the @algo.jan reel): sweeps of
 yesterday's high/low (2R and the reel's 0.4R shape), failed opening-range breaks, intraday Turtle Soup, and ICT
 fair value gaps / Silver Bullet, on SPY/QQQ/IWM/DIA 5-min bars with the usual pessimistic fills.
+
+### Round 4b
+`botedge4b`: the four @italian_founder reel strategies (IBS, Turnaround Tuesday, 12-month momentum, USD/JPY
+range breakout with free Dukascopy data), scored against simply holding the ETF, plus the funding family re-run
+after fixing its download (round 4 only received recent funding records).
