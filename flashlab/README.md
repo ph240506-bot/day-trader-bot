@@ -18,6 +18,10 @@ deliberately throws away every result: it has no owner, no withdraw function and
    "fork"). The replay uses a real flash loan from Morpho (free) or Aave (0.05%), real swaps and real gas
    use, so you can see what each gap *really* paid.
 
+3. **`who.py`** looks at the block where each gap closed: which transaction closed it, where it sat in
+   the block, whether it was an arbitrage bot, and how much it paid the block builder to be there. That
+   share of the gap is "the price of winning", the number that decides whether there's room for you.
+
 ## Setup (once, on your Mac)
 
 1. Get a free Ethereum data key: go to **dashboard.alchemy.com** and sign in with Google. Create an app,
@@ -39,8 +43,8 @@ cd ~/day-trader-bot/flashlab && ./run.sh
 
 - The scan takes **about an hour** on Alchemy's free plan, which only returns 10 blocks of history per
   request; the tool adjusts automatically. If it stops halfway, run it again and it picks up where it left off.
-- The replay takes **10-20 minutes**.
-- The reports are saved in `flashlab/out/flash_report.txt` and `flashlab/out/verify_report.txt`. Paste them to Claude.
+- The replay takes **10-20 minutes**; the who-took-it check a few more.
+- The reports are saved in `flashlab/out/flash_report.txt`, `verify_report.txt` and `who_report.txt`. Paste them to Claude.
 
 ## How to read the result
 

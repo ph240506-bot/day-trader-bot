@@ -116,3 +116,10 @@ def test_scan_and_replay_end_to_end(chain, tmp_path, monkeypatch):
         assert r["best"] and r["best"]["net"] > 500, r                 # real swaps, real loan, real profit
         assert r["best"]["net"] == pytest.approx(r["est"], rel=0.2)    # scan's estimate was close
     assert "were real after gas" in (out / "verify_report.txt").read_text()
+
+    import who
+    who.main()
+    closes = {r["block"]: r for r in json.load(open(out / "who.json"))}
+    assert closes[g + 4]["how"] == "single trade" and closes[g + 4]["sender"] == ACCT.lower()
+    assert closes[h + 1]["pos"] == 0 and closes[h + 1]["direct_usd"] == 0
+    assert "WHO TOOK THE GAPS" in (out / "who_report.txt").read_text()

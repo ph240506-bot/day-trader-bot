@@ -75,7 +75,9 @@ def get_basefees(rpc, start, end, path, log):
 
 def fetch_logs(rpc, pools, start, end, out, chunk, log):
     """Logs go to a JSONL file; a .done marker with the last finished block lets a rerun resume."""
-    path = os.path.join(out, f"logs_{start}_{end}.jsonl")
+    import hashlib
+    tag = hashlib.sha1(",".join(sorted(p.addr for p in pools)).encode()).hexdigest()[:8]
+    path = os.path.join(out, f"logs_{start}_{end}_{tag}.jsonl")
     done_path = path + ".done"
     done = int(open(done_path).read()) if os.path.exists(done_path) else start - 1
     if done >= end:
@@ -222,17 +224,21 @@ def replay(pools, logs_path, start, end, basefees, min_usd, tip_gwei, log=print)
                     open_eps[key] = {"pair": key, "start": b, "len": 1, "first_net": net, "first_gross": gross,
                                      "second_net": None, "peak": net, "route_first": route(bk, dy, pa, pb),
                                      "route_second": None, "eth_first": e, "fee_first": fee, "gas_est": gas,
-                                     "eth_second": None, "fee_second": None}
+                                     "eth_second": None, "fee_second": None, "last_gross": gross,
+                                     "eth_last": e}
                 else:
                     ep["len"] += 1
                     ep["peak"] = max(ep["peak"], net)
+                    ep["last_gross"], ep["eth_last"] = gross, e
                     if ep["len"] == 2:
                         ep.update(second_net=net, route_second=route(bk, dy, pa, pb), eth_second=e, fee_second=fee)
             elif ep is not None:
                 episodes.append(open_eps.pop(key))
         if (b - start) % 5000 == 0:
             log(f"  replay {(b - start + 1) / n:6.1%}", end="\r")
-    episodes.extend(open_eps.values())
+    for ep in open_eps.values():
+        ep["open_at_end"] = True
+        episodes.append(ep)
     log("")
     return episodes, books
 
@@ -297,7 +303,8 @@ def main():
     log(f"base fees for {len(basefees):,} blocks")
     path = fetch_logs(rpc, pools, start, end, cfg["out"], cfg["chunk"], log)
     eps, books = replay(pools, path, start, end, basefees, cfg["min_usd"], cfg["tip_gwei"], log)
-    json.dump({"start": start, "end": end, "tip_gwei": cfg["tip_gwei"], "episodes": eps},
+    pairs = {f"{b.x}/{b.y}": [p.addr for p in b.pools] for b in books}
+    json.dump({"start": start, "end": end, "tip_gwei": cfg["tip_gwei"], "episodes": eps, "pairs": pairs},
               open(os.path.join(cfg["out"], "opportunities.json"), "w"))
     text = report(eps, books, start, end, cfg)
     open(os.path.join(cfg["out"], "flash_report.txt"), "w").write(text + "\n")

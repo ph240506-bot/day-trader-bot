@@ -7,4 +7,6 @@ python3 scan.py
 echo
 python3 verify.py
 echo
-echo "Reports saved in flashlab/out/: flash_report.txt and verify_report.txt"
+python3 who.py
+echo
+echo "Reports saved in flashlab/out/: flash_report.txt, verify_report.txt and who_report.txt"

@@ -186,3 +186,70 @@ def test_verify_main_falls_back_to_aave(tmp_path, monkeypatch):
     assert calls[0][2] == "250000000,500000000,1000000000,1500000000"
     rep = (tmp_path / "verify_report.txt").read_text()
     assert "1 of 1 were real" in rep and "Aave" in rep
+
+
+def test_discover_retries_empty_replies_and_skips_dead_ones():
+    calls = {"n": 0}
+
+    class R:
+        def eth_call(self, to, data, block):
+            calls["n"] += 1
+            if to == P.V2_FACTORIES["Sushi"]:
+                return "0x"                                       # never answers: skipped
+            if calls["n"] == 1:
+                return "0x"                                       # one hiccup: retried
+            return "0x" + w("0x" + "ab" * 20) if to != P.V3_FACTORY else "0x" + w(0)
+    notes = []
+    found = P.discover(R(), 100, log=notes.append, sleep=lambda s: None)
+    assert len(found) == len(P.PAIRS)                            # one UniV2 pool per pair
+    assert all(f.name.startswith("UniV2") for f in found)
+    assert sum("Sushi" in n and "skipped" in n for n in notes) == len(P.PAIRS)
+
+
+# ------------------------------------------------------------------ who took it
+import who                                                                     # noqa: E402
+
+
+class WhoRPC:
+    """A closing block: tx 0 is a bot swapping in both pools and paying the builder 0.5 ETH directly."""
+
+    def __init__(self, trace_ok=True):
+        self.trace_ok = trace_ok
+
+    def call(self, method, params):
+        h = "0x" + "ab" * 32
+        if method == "eth_getLogs":
+            mk = lambda addr, ti, li, hh: {"address": addr, "transactionIndex": hex(ti), "logIndex": hex(li),
+                                           "transactionHash": hh}
+            return [mk("0xP2", 0, 1, h), mk("0xP1", 0, 0, h), mk("0xP1", 4, 9, "0x" + "cd" * 32)]
+        if method == "eth_getBlockByNumber":
+            return {"baseFeePerGas": hex(10 * 10**9), "miner": "0xBUILDER", "transactions": ["x"] * 150}
+        if method == "eth_getTransactionByHash":
+            return {"from": "0xSEARCHER", "to": "0xBOTCONTRACT"}
+        if method == "eth_getTransactionReceipt":
+            return {"gasUsed": hex(200_000), "effectiveGasPrice": hex(12 * 10**9)}
+        if method == "debug_traceTransaction":
+            if not self.trace_ok:
+                raise ethrpc.RPCError("-32601: method not available on free tier")
+            return {"to": "0xbotcontract", "calls": [{"type": "CALL", "to": "0xbuilder", "value": hex(5 * 10**17)}]}
+        if method == "alchemy_getAssetTransfers":
+            return {"transfers": [{"hash": h, "rawContract": {"value": hex(5 * 10**17)}}]}
+        raise AssertionError(method)
+
+
+@pytest.mark.parametrize("trace_ok", [True, False])
+def test_who_finds_the_bot_and_its_payment(trace_ok):
+    ep = {"start": 100, "len": 2, "pair": "WETH/USDC", "last_gross": 1200.0, "eth_last": 2000.0}
+    state = {}
+    r = who.closer(WhoRPC(trace_ok), ep, ["0xp1", "0xp2"], {}, state)
+    assert r["block"] == 102 and r["how"] == "arb bot" and r["pos"] == 0 and r["n_tx"] == 150
+    prio = 2e9 * 200_000 / 1e18 * 2000                         # 2 gwei over base fee x gas = $0.80
+    assert r["prio_usd"] == pytest.approx(prio) and r["direct_usd"] == pytest.approx(1000.0)
+    assert r["share"] == pytest.approx((1000 + prio) / 1200)
+    assert state.get("trace", True) is trace_ok
+    text = who.render([r, {**r, "lasted": 1}], True)
+    assert "median 83%" in text and "Different bots: 1" in text
+
+
+def test_who_skips_gaps_still_open():
+    assert who.closer(WhoRPC(), {"open_at_end": True}, [], {}, {}) is None
