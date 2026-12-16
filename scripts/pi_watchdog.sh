@@ -33,7 +33,7 @@ if (( THR & 0x4 )); then alert throttle "Pi is throttling" "It has slowed itself
 # --- bot services (skipped while paused with botpanic) ---
 if [ ! -f "$STATE/paused" ]; then
   RUNNING=$(docker compose ps --status running --services 2>/dev/null)
-  SERVICES="bot freellmapi"
+  SERVICES="bot freellmapi listings"
   grep -q '^COMPOSE_PROFILES=smallcap' .env && SERVICES="$SERVICES smallcap"
   for s in $SERVICES; do
     if grep -qx "$s" <<<"$RUNNING"; then ok "down_$s"

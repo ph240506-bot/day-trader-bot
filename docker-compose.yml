@@ -49,6 +49,18 @@ services:
       - ./journal:/app/journal
     logging: *logging
 
+  listings:
+    # Paper bot: short new Binance listings on days 2-7 using Hyperliquid's real prices (no account, no money).
+    build: .
+    command: ["python", "-m", "bot.listings.main"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Australia/Melbourne
+    volumes:
+      - ./journal:/app/journal
+    logging: *logging
+
   opend:
     # moomoo's OpenD gateway: live whole-market prices for the small-cap bot. Intel-only program, so it runs
     # under emulation on the Pi. Turned on by adding "moomoo" to COMPOSE_PROFILES (scripts/moomoo_setup.sh).

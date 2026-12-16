@@ -137,6 +137,14 @@ Round 2 (18 ideas): nothing qualified. `botedge3` runs round 3 on niches too sma
 crypto new listings (Binance public data incl. delisted coins), altcoins day to day (top 50), and US
 micro-caps ($1-20, $0.5-10M a day). No exchange account needed for the research.
 
+## New-listing short paper bot (v9.22)
+
+The one idea that survived the edge search and its reality check: short new Binance listings on days
+2-7 (listing + 24h to + 168h), only where Hyperliquid lists a perp; 10% of equity each, max 10 open,
+stop at +25%. Service `listings` paper-trades it on Hyperliquid's real order books and funding (its
+testnet prices are fake), and scores each trade against the backtest's model. `lsreport` shows how it's
+doing. Judge it after ~30 closed shorts. It never places a real order.
+
 ## Small-cap catalyst mode (experimental, paper only)
 
 A second, separate engine (`bot/smallcap/`) that reacts to news within about a second:
