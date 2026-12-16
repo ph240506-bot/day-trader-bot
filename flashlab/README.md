@@ -1,0 +1,61 @@
+# flashlab: is there room for a small flash-loan bot?
+
+A research tool, not a money-maker. It answers one question with real data: **how often do price gaps between
+Ethereum exchanges stay open long enough for a slow bot to take them?**
+
+Nothing here ever risks money. The contract can only be *replayed* on a copy of Ethereum, and it
+deliberately throws away every result: it has no owner, no withdraw function and keeps no profit.
+
+## What it does
+
+1. **`scan.py`** reads a month of real Ethereum history and rebuilds the prices of the main pools
+   (Uniswap V2, Uniswap V3, SushiSwap) for WETH, USDC, USDT, DAI and WBTC at the end of every block, about
+   216,000 blocks. For each pair it finds the best "borrow, buy here, sell there, repay" trade and takes off
+   gas at that moment's real fee. It then records how many blocks each gap stayed open.
+   - **Gone after 1 block:** someone closed it in the very next block, so you'd have had to win the race.
+   - **Lasted 2+ blocks:** nobody wanted it for 12+ seconds, so a slow bot could have had it.
+2. **`verify.py`** replays the biggest gaps on an exact copy of Ethereum at that block (a Foundry
+   "fork"). The replay uses a real flash loan from Morpho (free) or Aave (0.05%), real swaps and real gas
+   use, so you can see what each gap *really* paid.
+
+## Setup (once, on your Mac)
+
+1. Get a free Ethereum data key: go to **dashboard.alchemy.com** and sign in with Google. Create an app,
+   choose **Ethereum** then **Mainnet**, and copy the **HTTPS** URL. It looks like
+   `https://eth-mainnet.g.alchemy.com/v2/abc123...`.
+2. In Terminal:
+   ```
+   cd ~/day-trader-bot/flashlab && ./setup.sh
+   ```
+   This installs Foundry, the Ethereum dev tools, if you don't have them, and runs the contract's tests.
+3. Open `flashlab/.env` (`open -e .env`) and paste your URL after `RPC_URL=`. The key stays on your Mac;
+   `.env` is never uploaded to GitHub.
+
+## Run
+
+```
+cd ~/day-trader-bot/flashlab && ./run.sh
+```
+
+- The scan takes **about an hour** on Alchemy's free plan, which only returns 10 blocks of history per
+  request; the tool adjusts automatically. If it stops halfway, run it again and it picks up where it left off.
+- The replay takes **10-20 minutes**.
+- The reports are saved in `flashlab/out/flash_report.txt` and `flashlab/out/verify_report.txt`. Paste them to Claude.
+
+## How to read the result
+
+| What the report shows | What it means |
+|---|---|
+| Lasting gaps are rare, small or fake when replayed | No room for a slow bot. Expected answer. |
+| One-block gaps are real and add up | There is money, but only for whoever reaches the next block first, which is the professionals' game. |
+| Lasting gaps are real after replay and add up to something meaningful | Genuinely interesting. Then we'd look at whether they repeat. |
+
+## Limits (honest list)
+
+- Only gaps between **two pools** in five big tokens. Pros also do three-hop loops, hundreds of tokens,
+  Uniswap V4, Curve, Balancer and gaps *inside* a block (back-running trades). So this undercounts what
+  the pros earn. It still fairly measures what a simple, slow bot could get.
+- For Uniswap V3, the scan's quick maths assumes a trade stays in the current price range. Large trades
+  can be overestimated, which is exactly why verify.py replays them exactly.
+- "Real after gas" ignores the bribe pros pay block builders to go first, often 80-95% of the profit.
+  The race numbers are an upper bound.

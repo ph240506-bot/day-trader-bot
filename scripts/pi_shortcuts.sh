@@ -46,6 +46,22 @@ botedge() {
     && echo "Edge search started in the background. First run about 1 hour (it downloads 10 years of data);" \
     && echo "reruns about 10 min. Don't run botupdate until it's done. Check on it with: botedgeresult"
 }
+botedge4() {
+  cd $BOTDIR && rm -f journal/edge4_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round4 > journal/edge4_progress.txt 2>&1' \
+    && echo "Edge search ROUND 4 started: perp launches, delistings, funding, BTC lead, liquidity sweeps/ICT, insiders, 13D," \
+    && echo "earnings drift, the reels' strategies and Google's TimesFM. First run 3-4 hours (TimesFM is slow on a Pi)." \
+    && echo "Results appear in stages. Don't run botupdate until it's done. Check: botedge4result"
+}
+botedge4result() {
+  R=$BOTDIR/journal/edge4_report.txt; P=$BOTDIR/journal/edge4_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 4 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else
+    [ -f $R ] && cat $R && echo
+    echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -135,6 +151,7 @@ bottemp     live temperature (Ctrl+C to stop)
 botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
+  botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps

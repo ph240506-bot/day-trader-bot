@@ -47,6 +47,7 @@ class Hyp:
     split: tuple
     v: dict = field(default_factory=dict)        # 'base', 'x2', and for flippable ones 'flip', 'flip_x2'
     ann: int = 252
+    lags: int = 5                   # Newey-West lags: raise for multi-day holds whose trades overlap
     pick: str | None = None
     dev: dict | None = None
     hold: dict | None = None
@@ -72,7 +73,7 @@ class Hyp:
     def stats(self, variant: str, mask) -> dict:
         s = self.v[variant]
         tmask = mask[s.tdays] if len(s.tdays) else np.zeros(0, bool)
-        out = st.summary(s.daily[mask], s.trades[tmask])
+        out = st.summary(s.daily[mask], s.trades[tmask], self.lags)
         if self.ann != 252 and out["days"] >= 20:
             out["sharpe"] *= np.sqrt(self.ann / 252)
             out["ann_pct"] *= self.ann / 252

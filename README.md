@@ -169,3 +169,15 @@ every decision to `journal/smallcap.csv` with the time it took, and phone alerts
 **Limits to keep in mind:** the free price feed (IEX) sees only a small slice of small-cap trading, so
 quotes can be stale or missing; paper fills on thin stocks are far kinder than real ones; halts can
 skip straight past a stop.
+
+## flashlab (Ethereum flash-loan research, runs on your Mac)
+
+`flashlab/` measures whether price gaps between Ethereum exchanges stay open long enough for a slow bot,
+using a month of real history plus exact replays on a copy of Ethereum (Foundry). It is research only and
+never trades. See `flashlab/README.md`. Quick start: `cd flashlab && ./setup.sh`, add your free Alchemy URL
+to `flashlab/.env`, then `./run.sh`.
+
+### Round 4 addition: family S (liquidity sweeps / ICT)
+S1-S6 test the "stop hunt then reverse" setups popular on Instagram (incl. the @algo.jan reel): sweeps of
+yesterday's high/low (2R and the reel's 0.4R shape), failed opening-range breaks, intraday Turtle Soup, and ICT
+fair value gaps / Silver Bullet, on SPY/QQQ/IWM/DIA 5-min bars with the usual pessimistic fills.

@@ -54,7 +54,7 @@ def max_drawdown(daily) -> float:
     return float((peak - eq).max())
 
 
-def summary(daily, trades) -> dict:
+def summary(daily, trades, lags: int = 5) -> dict:
     """daily: P&L for EVERY trading day of the period (0 on days without a trade). trades: per-trade P&L."""
     daily = np.asarray(daily, float)
     trades = np.asarray(trades, float)
@@ -68,7 +68,7 @@ def summary(daily, trades) -> dict:
     half = n // 2
     return {**out,
             "mean_bp": daily.mean() * 1e4,
-            "t": nw_t(daily),
+            "t": nw_t(daily, lags),
             "sharpe": daily.mean() / sd * math.sqrt(252) if sd > 0 else float("nan"),
             "ann_pct": daily.mean() * 252 * 100,
             "trade_bp": trades.mean() * 1e4 if len(trades) else float("nan"),
