@@ -77,6 +77,22 @@ botedge4bresult() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+botedge5() {
+  cd $BOTDIR && rm -f journal/edge5_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round5 > journal/edge5_progress.txt 2>&1' \
+    && echo "Edge search ROUND 5 started: weather (soil temp!) vs corn & gas, CME gaps, Coinbase premium, funding hour," \
+    && echo "month-end flows, Treasury auctions, earnings premium, S&P changes, pairs, short volume, Wikipedia, ML." \
+    && echo "First run 2-4 hours (lots of downloads). Results appear in stages. Check: botedge5result"
+}
+botedge5result() {
+  R=$BOTDIR/journal/edge5_report.txt; P=$BOTDIR/journal/edge5_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 5 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else
+    [ -f $R ] && cat $R && echo
+    echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -168,6 +184,7 @@ botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
   botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
   botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
+  botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps

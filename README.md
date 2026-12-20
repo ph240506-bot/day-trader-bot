@@ -186,3 +186,10 @@ fair value gaps / Silver Bullet, on SPY/QQQ/IWM/DIA 5-min bars with the usual pe
 `botedge4b`: the four @italian_founder reel strategies (IBS, Turnaround Tuesday, 12-month momentum, USD/JPY
 range breakout with free Dukascopy data), scored against simply holding the ETF, plus the funding family re-run
 after fixing its download (round 4 only received recent funding records).
+
+### Round 5 (`botedge5`)
+17 ideas with free data: soil temperature / cold snaps / heat vs corn and natural gas (Open-Meteo), CME bitcoin
+gap fill, Coinbase premium, the hour before funding settles, month-end pension rebalancing, the Treasury auction
+cycle, the earnings-announcement premium, S&P 500 additions/deletions (Wikipedia), Gatev pairs trading, FINRA
+short volume, Wikipedia attention spikes, and walk-forward ridge regression on SPY. Any family whose data source
+is unreachable is skipped with a note.
