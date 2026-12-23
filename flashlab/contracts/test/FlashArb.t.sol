@@ -74,6 +74,18 @@ contract MockV2 {
     }
 }
 
+/// Aerodrome stand-in: a V2 pair that quotes its own fee through getAmountOut.
+contract MockAero is MockV2 {
+    uint256 public feeBps;
+    constructor(address a, address b, uint112 ra, uint112 rb, uint256 f) MockV2(a, b, ra, rb) { feeBps = f; }
+    function getAmountOut(uint256 amtIn, address tIn) external view returns (uint256) {
+        (uint112 x0, uint112 x1,) = this.getReserves();
+        (uint256 rIn, uint256 rOut) = tIn == token0 ? (uint256(x0), uint256(x1)) : (uint256(x1), uint256(x0));
+        uint256 a = amtIn * (10000 - feeBps);
+        return a * rOut / (rIn * 10000 + a);
+    }
+}
+
 /// V3 stand-in at a fixed price: out = in * num / den (minus 0.05%), paid only after the callback pays.
 contract MockV3 {
     address public token0;
@@ -181,6 +193,14 @@ contract FlashArbTest is Test {
         (int256 pm,) = outcome(r, 20_000e6, false);
         (int256 pa,) = outcome(r, 20_000e6, true);
         assertEq(pm - pa, int256(uint256(20_000e6) * 5 / 10000));
+    }
+
+    function test_aerodrome_leg() public {
+        (MockV2 cheap,) = pools();
+        MockAero aero = new MockAero(address(eth), address(usd), 1000e18, 2_100_000e6, 30);
+        FlashArb.Route memory r = FlashArb.Route(address(usd), address(eth), address(cheap), 0, address(aero), 2);
+        (int256 p,) = outcome(r, 20_000e6, false);
+        assertGt(p, 200e6);
     }
 
     function test_v3_leg_and_callback_guard() public {

@@ -8,11 +8,17 @@ pragma solidity ^0.8.24;
 /// no withdraw and no way to keep profit - it is deliberately not something to deploy with real money.
 ///
 /// Route: borrow `loan`, swap it for `mid` on poolBuy, swap the `mid` back to `loan` on poolSell, repay.
-/// kind 0 = Uniswap-V2-style pair (0.3% fee), kind 1 = Uniswap V3 pool.
+/// kind 0 = Uniswap-V2-style pair (0.3% fee), kind 1 = Uniswap V3 pool, kind 2 = Aerodrome volatile pool.
 
 interface IV2Pair {
     function getReserves() external view returns (uint112, uint112, uint32);
     function token0() external view returns (address);
+    function swap(uint256 amount0Out, uint256 amount1Out, address to, bytes calldata data) external;
+}
+
+interface IAeroPool {
+    function token0() external view returns (address);
+    function getAmountOut(uint256 amountIn, address tokenIn) external view returns (uint256);
     function swap(uint256 amount0Out, uint256 amount1Out, address to, bytes calldata data) external;
 }
 
@@ -112,6 +118,11 @@ contract FlashArb {
             out = amtIn * 997 * rOut / (rIn * 1000 + amtIn * 997);
             _call(tIn, abi.encodeWithSelector(0xa9059cbb, pool, amtIn));
             IV2Pair(pool).swap(zeroIn ? 0 : out, zeroIn ? out : 0, address(this), "");
+        } else if (kind == 2) {
+            out = IAeroPool(pool).getAmountOut(amtIn, tIn);      // the pool applies its own fee
+            bool zeroIn = IAeroPool(pool).token0() == tIn;
+            _call(tIn, abi.encodeWithSelector(0xa9059cbb, pool, amtIn));
+            IAeroPool(pool).swap(zeroIn ? 0 : out, zeroIn ? out : 0, address(this), "");
         } else {
             bool zeroForOne = IV3Pool(pool).token0() == tIn;
             expectedPool = pool;

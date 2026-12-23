@@ -40,6 +40,7 @@ class R5Data:
         os.makedirs(self.dir, exist_ok=True)
         self.log, self.sleep = log, sleep
         self.failures = []
+        self.notes = []
 
     def _path(self, name):
         return os.path.join(self.dir, name)
@@ -147,8 +148,17 @@ class R5Data:
         return raw
 
     def sp500(self):
-        """(constituents {ticker: article title}, changes [(yyyymmdd, added ticker or '', removed or '')])."""
-        return parse_sp500(self.sp500_page())
+        """(members {ticker: article title}, changes [(yyyymmdd, added or '', removed or '')]). If the page no
+        longer has the change history, additions come from the members' "Date added" column (current members
+        only, so stocks added and later removed are missing; removals are unavailable)."""
+        cons, changes, added = parse_sp500(self.sp500_page())
+        if len(cons) < 300:
+            raise RuntimeError(f"couldn't read the S&P 500 members table (got {len(cons)})")
+        if not changes:
+            changes = sorted((d, t, "") for t, d in added.items() if d >= 20150101)
+            self.notes.append("S&P changes table not on the page: additions taken from 'Date added' "
+                              "(current members only); removals not available.")
+        return cons, changes
 
     def pageviews(self, article) -> dict:
         """{day: views} for an English Wikipedia article since July 2015."""
@@ -264,23 +274,33 @@ def _date(s):
     return int(f"{m.group(3)}{MONTHS[m.group(1).lower()]:02d}{int(m.group(2)):02d}")
 
 
+WIKI_LINK = re.compile(r'href="(?:https?://en\.wikipedia\.org|\.)?/wiki/([^"#?]+)"')
+
+
 def parse_sp500(page):
-    cons = {}
+    """(members {ticker: article}, changes [(yyyymmdd, added, removed)], added {ticker: yyyymmdd}).
+    Links may be relative (/wiki/X) or absolute (https://en.wikipedia.org/wiki/X)."""
+    cons, added = {}, {}
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", _table(page, "constituents"), flags=re.S):
         c = _cells(row)
-        if len(c) < 2:
+        if len(c) < 2 or "<th" in row[:20]:
             continue
         tick = _text(c[0]).replace(".", "-")
-        link = re.search(r'href="/wiki/([^"#]+)"', c[1])
-        if tick and link and tick.upper() == tick:
+        link = WIKI_LINK.search(c[1])
+        if tick and link and re.fullmatch(r"[A-Z][A-Z\-]{0,6}", tick):
             cons[tick] = urllib.parse.unquote(link.group(1))
+            for cell in c[2:]:
+                m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", _text(cell)[:10])
+                if m:
+                    added[tick] = int("".join(m.groups()))
+                    break
     changes, cur = [], None
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", _table(page, "changes"), flags=re.S):
         c = _cells(row)
         if not c:
             continue
         d = _date(_text(c[0]))
-        if d:                                    # a row that starts a new date (others continue the last one)
+        if d:
             cur, rest = d, c[1:]
         elif cur:
             rest = c
@@ -290,4 +310,4 @@ def parse_sp500(page):
             add, rem = _text(rest[0]).replace(".", "-"), _text(rest[2]).replace(".", "-")
             changes.append((cur, add if re.fullmatch(r"[A-Z\-]{1,6}", add) else "",
                             rem if re.fullmatch(r"[A-Z\-]{1,6}", rem) else ""))
-    return cons, changes
+    return cons, changes, added

@@ -23,9 +23,46 @@ SYNC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1"
 SWAP3 = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
 MINT3 = "0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde"
 BURN3 = "0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c"
-TOPICS = [SYNC, SWAP3, MINT3, BURN3]
+SYNC_AERO = "0xcf2aa50876cdfbb541206f89af0ee78d44a2abf8d328e37fa4917f982149848a"   # Aerodrome: Sync(uint256,uint256)
+TOPICS = [SYNC, SWAP3, MINT3, BURN3, SYNC_AERO]
+AERO_FACTORY = None
+
+# ------------------------------------------------------------------ networks
+# Every address below was checked against official docs (Uniswap, Base, Aave, Aerodrome, Coinbase).
+CHAINS = {
+    "ethereum": {
+        "tokens": dict(TOKENS), "pairs": list(PAIRS), "v2": dict(V2_FACTORIES), "v3": V3_FACTORY, "aero": None,
+        "lenders": dict(LENDERS), "block_s": 12, "days": 30, "l1_fee_usd": 0.0, "price_pair": "WETH/USDC",
+    },
+    "base": {
+        "tokens": {"WETH": ("0x4200000000000000000000000000000000000006", 18),
+                   "USDC": ("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", 6),
+                   "USDbC": ("0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca", 6),
+                   "cbBTC": ("0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", 8)},
+        "pairs": [("WETH", "USDC"), ("cbBTC", "USDC"), ("cbBTC", "WETH"), ("WETH", "USDbC"), ("USDbC", "USDC")],
+        "v2": {"UniV2": "0x8909dc15e40173ff4699343b6eb8132c65e18ec6"},
+        "v3": "0x33128a8fc17869897dce68ed026d694621f6fdfd",
+        "aero": "0x420dd381b31aef6683db6b902084cb0ffece40da",
+        "lenders": {"MORPHO": "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
+                    "AAVE": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"},
+        "block_s": 2, "days": 3, "l1_fee_usd": 0.02, "price_pair": "WETH/USDC",
+    },
+}
+CHAIN = "ethereum"
+
+
+def use_chain(name):
+    """Point the module at one network's tokens, pairs, exchanges and lenders."""
+    global TOKENS, PAIRS, V2_FACTORIES, V3_FACTORY, AERO_FACTORY, LENDERS, CHAIN
+    if name not in CHAINS:
+        raise SystemExit(f"CHAIN must be one of {', '.join(CHAINS)}")
+    c = CHAINS[name]
+    TOKENS, PAIRS, V2_FACTORIES, V3_FACTORY = dict(c["tokens"]), list(c["pairs"]), dict(c["v2"]), c["v3"]
+    AERO_FACTORY, LENDERS, CHAIN = c["aero"], dict(c["lenders"]), name
+    return c
 
 SEL = {"getPair": "0xe6a43905", "getPool": "0x1698ee82", "getReserves": "0x0902f1ac",
+       "aeroGetPool": "0x79bc57d5", "aeroGetFee": "0xcc56b2c5",
        "slot0": "0x3850c7bd", "liquidity": "0x1a686502"}
 ZERO = "0x" + "0" * 40
 
@@ -60,11 +97,12 @@ class Pool:
         self.tick = 0
 
     def gamma(self):
-        return 1 - (30 if self.kind == "v2" else self.fee / 100) / 10_000
+        bps = {"v2": 30, "aero": self.fee}.get(self.kind, self.fee / 100)
+        return 1 - bps / 10_000
 
     def reserves(self):
         """Virtual (reserve0, reserve1) in raw units."""
-        if self.kind == "v2":
+        if self.kind in ("v2", "aero"):
             return float(self.r0), float(self.r1)
         from amm import v3_virtual
         return v3_virtual(self.sqrtp, self.liq)
@@ -72,8 +110,8 @@ class Pool:
     def apply(self, topic0, topics, data):
         """Update from one event. Returns True if the tradable state changed."""
         w = words(data)
-        if self.kind == "v2":
-            if topic0 != SYNC:
+        if self.kind in ("v2", "aero"):
+            if topic0 != (SYNC if self.kind == "v2" else SYNC_AERO):
                 return False
             self.r0, self.r1 = int(w[0], 16), int(w[1], 16)
             return True
@@ -118,6 +156,12 @@ def discover(rpc, block, log=print, sleep=None):
             a = _lookup(rpc, fac, SEL["getPair"] + word(ax) + word(ay), block, f"{name} {x}/{y}", log, sleep=sleep)
             if a != ZERO:
                 found.append(Pool(a, f"{name} {x}/{y}", "v2", 30, t0, t1))
+        if AERO_FACTORY:                                    # Aerodrome volatile (constant-product) pools
+            a = _lookup(rpc, AERO_FACTORY, SEL["aeroGetPool"] + word(ax) + word(ay) + word(0), block,
+                        f"Aerodrome {x}/{y}", log, sleep=sleep)
+            if a != ZERO:
+                fee = int(words(rpc.eth_call(AERO_FACTORY, SEL["aeroGetFee"] + word(a) + word(0), block) or "0x" + word(30))[0], 16)
+                found.append(Pool(a, f"Aero-{fee / 100:g}% {x}/{y}", "aero", fee or 30, t0, t1))
         for fee in V3_FEES:
             a = _lookup(rpc, V3_FACTORY, SEL["getPool"] + word(ax) + word(ay) + word(fee), block,
                         f"UniV3 {fee} {x}/{y}", log, sleep=sleep)
@@ -142,7 +186,7 @@ def load_state(rpc, pools, block):
     """Read each pool's state at the end of `block` (needs archive access)."""
     keep = []
     for p in pools:
-        if p.kind == "v2":
+        if p.kind in ("v2", "aero"):
             r = _call(rpc, p.addr, SEL["getReserves"], block, 2 + 128)
             if len(r) < 2 + 128:
                 continue

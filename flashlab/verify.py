@@ -83,10 +83,17 @@ def pick(eps, n_late, n_first):
 
 
 def main(runner=subprocess.run):
+    global DEC, SYM
     load_env()
+    from scan import rpc_url as _rpc_url
+    chain = os.environ.get("CHAIN", "ethereum").strip().lower()
+    P.use_chain(chain)
+    DEC = {a: d for a, d in P.TOKENS.values()}
+    SYM = {a: s for s, (a, d) in P.TOKENS.items()}
     out = os.environ.get("FLASH_OUT", os.path.join(HERE, "out"))
+    out = out if chain == "ethereum" else os.path.join(out, chain)
     data = json.load(open(os.path.join(out, "opportunities.json")))
-    rpc_url = os.environ.get("FORK_RPC_URL") or os.environ["RPC_URL"]
+    rpc_url = os.environ.get("FORK_RPC_URL") or _rpc_url(chain)
     forge = forge_bin() if runner is subprocess.run else "forge"
     jobs = pick(data["episodes"], int(os.environ.get("VERIFY_LATE", "15")), int(os.environ.get("VERIFY_RACE", "10")))
     rows = []

@@ -146,9 +146,13 @@ def render(rows, saw_direct):
 
 def main(rpc=None):
     load_env()
+    from scan import rpc_url as _rpc_url
+    chain = os.environ.get("CHAIN", "ethereum").strip().lower()
+    P.use_chain(chain)
     out = os.environ.get("FLASH_OUT", os.path.join(HERE, "out"))
+    out = out if chain == "ethereum" else os.path.join(out, chain)
     data = json.load(open(os.path.join(out, "opportunities.json")))
-    rpc = rpc or RPC(os.environ["RPC_URL"])
+    rpc = rpc or RPC(_rpc_url(chain))
     pairs = data.get("pairs", {})
     cache, state, rows = {}, {}, []
     eps = data["episodes"]

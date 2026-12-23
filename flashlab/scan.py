@@ -27,7 +27,9 @@ import pools as P                                                             # 
 BLOCKS_PER_DAY = 7200
 STABLES = {"USDC", "USDT", "DAI"}
 GAS_BASE = 21_000 + 3_000 + 45_000          # transaction + calldata + flash loan and transfers
-GAS_LEG = {"v2": 70_000, "v3": 120_000}
+GAS_LEG = {"v2": 70_000, "v3": 120_000, "aero": 90_000}
+KIND_ID = {"v2": 0, "v3": 1, "aero": 2}
+L1_FEE_USD = 0.0           # L2s also charge for posting the transaction to Ethereum (set per network)
 
 
 def load_env(path=os.path.join(HERE, ".env")):
@@ -39,19 +41,37 @@ def load_env(path=os.path.join(HERE, ".env")):
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def rpc_url(chain):
+    """RPC_URL_BASE etc. if set; for Base, an Alchemy Ethereum URL is converted automatically."""
+    url = os.environ.get(f"RPC_URL_{chain.upper()}", "").strip()
+    main = os.environ.get("RPC_URL", "").strip()
+    if not url and chain == "ethereum":
+        url = main
+    if not url and "eth-mainnet.g.alchemy.com" in main:
+        sub = {"base": "base-mainnet", "arbitrum": "arb-mainnet"}.get(chain)
+        url = main.replace("eth-mainnet", sub) if sub else ""
+    return url
+
+
 def settings():
+    global L1_FEE_USD
     load_env()
-    url = os.environ.get("RPC_URL", "").strip()
+    chain = os.environ.get("CHAIN", "ethereum").strip().lower()
+    c = P.use_chain(chain)
+    url = rpc_url(chain)
     if not url:
-        sys.exit("Put your RPC_URL in flashlab/.env first (see README.md).")
-    return {"url": url,
-            "days": float(os.environ.get("DAYS", "30")),
+        sys.exit(f"Put your RPC_URL (or RPC_URL_{chain.upper()}) in flashlab/.env first (see README.md).")
+    L1_FEE_USD = float(os.environ.get("L1_FEE_USD", c["l1_fee_usd"]))
+    default_tip = "0.1" if chain == "ethereum" else "0.001"
+    out = os.environ.get("FLASH_OUT", os.path.join(HERE, "out"))
+    return {"url": url, "chain": chain,
+            "days": float(os.environ.get("DAYS", c["days"])),
             "min_usd": float(os.environ.get("MIN_USD", "5")),
-            "tip_gwei": float(os.environ.get("TIP_GWEI", "0.1")),
+            "tip_gwei": float(os.environ.get("TIP_GWEI", default_tip)),
             "start": int(os.environ["START_BLOCK"]) if os.environ.get("START_BLOCK") else None,
             "end": int(os.environ["END_BLOCK"]) if os.environ.get("END_BLOCK") else None,
             "chunk": int(os.environ.get("LOG_CHUNK", "2000")),
-            "out": os.environ.get("FLASH_OUT", os.path.join(HERE, "out"))}
+            "out": out if chain == "ethereum" else os.path.join(out, chain)}
 
 
 # ------------------------------------------------------------------ data
@@ -157,22 +177,26 @@ class PairBook:
         top = None
         for cls, (prof_y, dy, a, b) in self.best.items():
             gas = GAS_BASE + GAS_LEG[a.kind] + GAS_LEG[b.kind]
-            net = prof_y * usd_y - gas * gas_usd_per_unit
+            net = prof_y * usd_y - gas * gas_usd_per_unit - L1_FEE_USD
             if top is None or net > top[0]:
                 top = (net, prof_y * usd_y, dy, a, b, gas)
         return top
 
 
 def route(book, dy, a, b):
-    return {"loan": P.TOKENS[book.y][0], "mid": book.ax, "pool_buy": a.addr, "kind_buy": int(a.kind == "v3"),
-            "pool_sell": b.addr, "kind_sell": int(b.kind == "v3"), "amount": dy, "names": [a.name, b.name]}
+    return {"loan": P.TOKENS[book.y][0], "mid": book.ax, "pool_buy": a.addr, "kind_buy": KIND_ID[a.kind],
+            "pool_sell": b.addr, "kind_sell": KIND_ID[b.kind], "amount": dy, "names": [a.name, b.name]}
 
 
 def eth_usd(price_pool):
-    r0, r1 = price_pool.reserves()                    # USDC is token0, WETH token1
+    """Dollar price of WETH from a WETH/USDC pool, whichever token sorts first on that network."""
+    r0, r1 = price_pool.reserves()
     if r0 <= 0 or r1 <= 0:
         return None
-    return (r0 / 1e6) / (r1 / 1e18)
+    weth, usdc = P.TOKENS["WETH"][0], P.TOKENS["USDC"][0]
+    if price_pool.t0 == usdc and price_pool.t1 == weth:
+        return (r0 / 1e6) / (r1 / 1e18)
+    return (r1 / 1e6) / (r0 / 1e18)
 
 
 def replay(pools, logs_path, start, end, basefees, min_usd, tip_gwei, log=print):
@@ -215,7 +239,7 @@ def replay(pools, logs_path, start, end, basefees, min_usd, tip_gwei, log=print)
             continue
         gas_usd = (fee + tip_gwei * 1e9) * 1e-18 * e
         for bk in books:
-            top = bk.net(e if bk.y == "WETH" else 1.0, gas_usd)
+            top = bk.net(e if bk.y == "WETH" else 1.0, gas_usd)              # quote tokens are WETH or dollars
             key = f"{bk.x}/{bk.y}"
             ep = open_eps.get(key)
             if top and top[0] >= min_usd:
@@ -249,8 +273,8 @@ BUCKETS = [("gone after 1 block", 1, 1), ("lasted 2 blocks", 2, 2), ("3-5 blocks
 
 
 def report(eps, books, start, end, cfg):
-    days = (end - start + 1) / BLOCKS_PER_DAY
-    lines = ["FLASH-LOAN ARBITRAGE SCAN", "=" * 70,
+    days = (end - start + 1) / cfg.get("per_day", BLOCKS_PER_DAY)
+    lines = [f"FLASH-LOAN ARBITRAGE SCAN ({P.CHAIN})", "=" * 70,
              f"Blocks {start:,} to {end:,} (~{days:.1f} days).  Generated {datetime.now():%Y-%m-%d %H:%M}.",
              f"Gaps counted if worth at least ${cfg['min_usd']:.0f} after gas (base fee + {cfg['tip_gwei']} gwei tip).",
              "Pools: " + ", ".join(f"{b.x}/{b.y} x{len(b.pools)}" for b in books), ""]
@@ -295,7 +319,10 @@ def main():
     rpc = RPC(cfg["url"], log=log)
     end = cfg["end"] or rpc.block_number() - 64
     start = cfg["start"] or end - int(cfg["days"] * BLOCKS_PER_DAY) + 1
-    log(f"Scanning blocks {start:,}-{end:,} ({(end - start + 1) / BLOCKS_PER_DAY:.1f} days)")
+    per_day = 86400 // P.CHAINS[cfg["chain"]]["block_s"]
+    if not cfg["start"]:
+        start = end - int(cfg["days"] * per_day) + 1
+    log(f"Scanning {cfg['chain']} blocks {start:,}-{end:,} ({(end - start + 1) / per_day:.1f} days)")
     pools = P.discover(rpc, start - 1, log)
     pools = P.load_state(rpc, pools, start - 1)
     log(f"loaded state for {len(pools)} pools at block {start - 1}")
@@ -306,7 +333,7 @@ def main():
     pairs = {f"{b.x}/{b.y}": [p.addr for p in b.pools] for b in books}
     json.dump({"start": start, "end": end, "tip_gwei": cfg["tip_gwei"], "episodes": eps, "pairs": pairs},
               open(os.path.join(cfg["out"], "opportunities.json"), "w"))
-    text = report(eps, books, start, end, cfg)
+    text = report(eps, books, start, end, {**cfg, "per_day": per_day})
     open(os.path.join(cfg["out"], "flash_report.txt"), "w").write(text + "\n")
     print(text)
     log(f"\n({rpc.calls:,} RPC calls)")

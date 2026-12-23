@@ -63,3 +63,22 @@ cd ~/day-trader-bot/flashlab && ./run.sh
   can be overestimated, which is exactly why verify.py replays them exactly.
 - "Real after gas" ignores the bribe pros pay block builders to go first, often 80-95% of the profit.
   The race numbers are an upper bound.
+
+## Round 2: liquidations and Base (`./run2.sh`)
+
+1. **`liq.py`: liquidation timing** on Aave V3 (Ethereum 30 days, Base 3 days, Arbitrum half a day by default;
+   change with `LIQ_DAYS`). For every liquidation it measures how many blocks after the last price update it
+   happened, what the collateral bonus was worth, and the liquidator's real gas, then splits the money into
+   "same block" (a pro race) vs "sat 2+ blocks" (room for a slower bot). It also shows how many different
+   liquidators there are.
+2. **Base DEX gaps:** the same scan, replay and who-took-it as round 1, on Base: Uniswap V2/V3 plus
+   **Aerodrome** (Base's biggest exchange) for WETH, USDC, USDbC and cbBTC. Not covered: Uniswap V4 and
+   Aerodrome's concentrated pools (Slipstream).
+
+**Before running:** in the Alchemy dashboard, open your app and make sure **Base** and **Arbitrum** (mainnet)
+are enabled. The same key then works for all three networks; the tools switch automatically. Expect about
+3-4 hours in total, because the free plan returns only 10 blocks of history per request, and Arbitrum makes a
+block every quarter-second.
+
+Reports: `out/liq/liq_ethereum.txt`, `liq_base.txt`, `liq_arbitrum.txt`, and `out/base/flash_report.txt`,
+`verify_report.txt`, `who_report.txt`.

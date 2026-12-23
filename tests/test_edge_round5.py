@@ -167,7 +167,7 @@ PAGE = """
 @pytest.mark.parametrize("strip_ids", [False, True])
 def test_parse_sp500(strip_ids):
     page = PAGE.replace(' id="constituents"', "").replace(' id="changes"', "") if strip_ids else PAGE
-    cons, ch = parse_sp500(page)
+    cons, ch, _ = parse_sp500(page)
     assert cons == {"MMM": "3M", "BRK-B": "Berkshire_Hathaway"}
     assert ch == [(20251222, "NEWA", "OLDA"), (20251222, "NEWB", "OLDB"), (20240318, "SMCI", "")]
 
@@ -322,3 +322,37 @@ def test_round5_full_run(monkeypatch, tmp_path):
     for rid in ("M1", "ML1", "T1", "T2", "W1", "W2", "W3", "W4", "C1", "C2", "C3", "E1", "S1", "S2", "P1", "A1", "V1"):
         assert f"  {rid} " in rep or f"  {rid}  " in rep, (rid, rep[:4000])
     assert "skipped" not in rep, rep[-1500:]
+
+
+# The real 2026 page: absolute links, a "Date added" column and no changes table.
+REAL_ROWS = """<table class="wikitable sortable mw-collapsible sticky-header" id="constituents">
+<tbody id="mwIg"><tr id="mwIw">
+<th id="mwJA"><a rel="mw:WikiLink" href="https://en.wikipedia.org/wiki/Ticker_symbol" title="Ticker symbol">Symbol</a></th>
+<th id="mwJg">Security</th><th>GICS Sector</th><th>Sub</th><th>HQ</th><th>Date added</th><th>CIK</th><th>Founded</th></tr>
+<tr id="mwLw">
+<td id="mwMA"><a rel="mw:ExtLink nofollow" href="https://www.nyse.com/quote/XNYS:MMM" class="external text" data-mw='{"parts":[{"template":{"target":{"wt":"NyseSymbol"},"params":{"1":{"wt":"MMM"}},"i":0}}]}'>MMM</a></td>
+<td id="mwMg"><a rel="mw:WikiLink" href="https://en.wikipedia.org/wiki/3M" title="3M" id="mwMw">3M</a></td>
+<td>Industrials</td><td>Industrial Conglomerates</td>
+<td><a rel="mw:WikiLink" href="https://en.wikipedia.org/wiki/Saint_Paul,_Minnesota">Saint Paul, Minnesota</a></td>
+<td id="mwOA">1957-03-04</td><td>0000066740</td><td>1902</td></tr>
+<tr id="mwOw">
+<td><a rel="mw:ExtLink nofollow" href="https://www.nyse.com/quote/XNYS:AOS" class="external text">AOS</a></td>
+<td><a rel="mw:WikiLink" href="https://en.wikipedia.org/wiki/A._O._Smith" title="A. O. Smith">A. O. Smith</a></td>
+<td>Industrials</td><td>Building Products</td><td>Milwaukee, Wisconsin</td><td>2017-07-26</td><td>0000091142</td><td>1916</td></tr>
+</tbody></table>
+<table class="nowraplinks mw-collapsible mw-collapsed navbox-inner"><tr><td>nav</td></tr></table>"""
+
+
+def test_parse_real_2026_page_and_date_added_fallback(tmp_path, monkeypatch):
+    cons, changes, added = parse_sp500(REAL_ROWS)
+    assert cons == {"MMM": "3M", "AOS": "A._O._Smith"} and changes == []
+    assert added == {"MMM": 19570304, "AOS": 20170726}
+    d = R5Data(str(tmp_path), log=lambda s: None, sleep=lambda s: None)
+    monkeypatch.setattr("bot.edge.r5_data.parse_sp500", lambda page: (
+        {f"T{i}": f"A{i}" for i in range(400)}, [], {"T1": 20170726, "T2": 19570304}))
+    monkeypatch.setattr(d, "sp500_page", lambda: "")
+    cons, ch = d.sp500()
+    assert ch == [(20170726, "T1", "")] and d.notes                        # pre-2015 additions dropped
+    monkeypatch.setattr("bot.edge.r5_data.parse_sp500", lambda page: ({}, [], {}))
+    with pytest.raises(RuntimeError):
+        d.sp500()                                                            # an empty table is an error now

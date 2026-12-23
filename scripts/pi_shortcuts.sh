@@ -93,6 +93,9 @@ botedge5result() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+wlreport() { cd $BOTDIR && docker compose exec -T watchlist python -m bot.watchlist.report; }
+wllog() { cd $BOTDIR && docker compose logs --tail ${1:-40} watchlist; }
+wlrestart() { cd $BOTDIR && docker compose up -d --force-recreate watchlist && echo "Watchlist paper bot restarted."; }
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -185,6 +188,7 @@ botreport   performance report (DAYS=30 botreport for a month) - paste it to Cla
   botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
   botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
   botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
+  wlreport                  WATCHLIST forward test: carry, IBS, earnings premium, Coinbase premium (wllog, wlrestart)
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps

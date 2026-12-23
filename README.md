@@ -193,3 +193,14 @@ gap fill, Coinbase premium, the hour before funding settles, month-end pension r
 cycle, the earnings-announcement premium, S&P 500 additions/deletions (Wikipedia), Gatev pairs trading, FINRA
 short volume, Wikipedia attention spikes, and walk-forward ridge regression on SPY. Any family whose data source
 is unreachable is skipped with a note.
+
+## Watchlist forward test (`wlreport`)
+A paper bot (docker service `watchlist`) that trades the edge search's best candidates on live data:
+cash-and-carry on Hyperliquid's real hourly funding (always-on and positive-funding-only), IBS on
+SPY/QQQ/IWM/DIA at 15:55 NY, the earnings-announcement premium on round 5's 150 big stocks (needs `botedge5`
+to have run once, and SEC_CONTACT_EMAIL), and the Coinbase premium on BTC. No accounts, no orders. Judge after
+6-12 months; only what keeps working on data that didn't exist when it was designed counts.
+
+## flashlab round 2 (`flashlab/run2.sh`)
+Aave V3 liquidation timing on Ethereum, Base and Arbitrum, and the DEX-gap scan on Base incl. Aerodrome.
+See `flashlab/README.md`.

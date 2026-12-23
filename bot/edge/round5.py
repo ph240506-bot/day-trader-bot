@@ -160,6 +160,8 @@ def main():
         _, span = pick_universe(daily_all, top=150)
         del daily_all
         big = sorted(span)
+        import json as _json
+        _json.dump(big, open(os.path.join(cache, "r5", "universe.json"), "w"))
         cons, changes = d5.sp500()
         filings = fx.sec_8k(big, sec_agent) if sec_agent else {}
         ev8k, _, _ = filings_to_events(filings, _Universe(cal, big)) if filings else ({}, set(), "")
@@ -237,6 +239,7 @@ def main():
     family("P  pairs trading", pairs)
     family("A  Wikipedia attention", attention)
     family("V  FINRA short volume", short_volume)
+    meta["notes"].extend(d5.notes)
     fails = d4.failures + d5.failures + fx.failures
     if fails:
         meta["notes"].append(f"Downloads that failed: {len(fails)}, e.g. {'; '.join(fails[:3])}")
