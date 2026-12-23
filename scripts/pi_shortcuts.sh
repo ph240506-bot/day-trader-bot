@@ -111,6 +111,32 @@ botedge6result() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+botbetfair() {
+  cd $BOTDIR && rm -f journal/edge_betfair_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.betfair > journal/edge_betfair_progress.txt 2>&1' \
+    && echo "Betfair racing test started (favourite-longshot bias at Starting Price)." \
+    && echo "First run downloads ~10 years of daily files: 1-2 hours. Check: botbetfairresult"
+}
+botbetfairresult() {
+  R=$BOTDIR/journal/edge_betfair_report.txt; P=$BOTDIR/journal/edge_betfair_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Betfair test crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ]; then cat $R
+  else echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
+botedge7() {
+  cd $BOTDIR && rm -f journal/edge7_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round7 > journal/edge7_progress.txt 2>&1' \
+    && echo "Edge search ROUND 7 started: horse place-vs-win market, morning price moves, football soft books" \
+    && echo "vs Pinnacle. First run downloads ~10 years of files: 2-3 hours. Check: botedge7result"
+}
+botedge7result() {
+  R=$BOTDIR/journal/edge7_report.txt; P=$BOTDIR/journal/edge7_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 7 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ]; then cat $R
+  else echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -205,6 +231,8 @@ botreport   performance report (DAYS=30 botreport for a month) - paste it to Cla
   botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
   wlreport                  WATCHLIST forward test: carry, IBS, earnings premium, Coinbase premium (wllog, wlrestart)
   botedge6 / botedge6result  ROUND 6: overlooked niches (round-ups, odd lots, funding gap, ASX, contracts, spin-offs)
+  botbetfair / botbetfairresult  Horse racing: do longshots win less than their Betfair Starting Price says?
+  botedge7 / botedge7result  ROUND 7: place vs win market, steamers/drifters, football soft books vs Pinnacle
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps

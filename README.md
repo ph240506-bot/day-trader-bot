@@ -210,3 +210,14 @@ Reverse-split round-up arbitrage and odd-lot tender offers (SEC full-text search
 funding gaps (Hyperliquid vs Binance), spin-offs (Form 10 registrations), federal contract awards
 (USAspending.gov, matched to listed companies), and the Australian end-of-financial-year tax-loss effect
 (ASX list + Yahoo prices). Round-ups and odd lots only pay if your broker passes them through.
+
+### Betfair racing (`botbetfair`): the favourite-longshot bias
+Downloads Betfair's free daily Starting Price files (UK, Ireland, Australia win markets, 2016 on) and checks
+how often each price range really wins versus what the price implies, then tests four fixed back/lay rules at
+BSP after 5% commission, with the usual 2016-2021 / 2022-now split.
+
+### Round 7 (`botedge7`): betting markets the trading world ignores
+Horse racing (Betfair SP files, UK + Ireland): place-market prices checked against the chance of placing
+implied by the win market (Harville formula), and horses whose price moved a lot from the morning to the off.
+Football (football-data.co.uk, ~20 leagues since 2013): bet365 and best-available odds checked against
+Pinnacle's margin-free odds, plus heavy favourites and draws in even games.
