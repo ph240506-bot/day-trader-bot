@@ -204,3 +204,9 @@ to have run once, and SEC_CONTACT_EMAIL), and the Coinbase premium on BTC. No ac
 ## flashlab round 2 (`flashlab/run2.sh`)
 Aave V3 liquidation timing on Ethereum, Base and Arbitrum, and the DEX-gap scan on Base incl. Aerodrome.
 See `flashlab/README.md`.
+
+### Round 6 (`botedge6`): places big funds can't or won't go
+Reverse-split round-up arbitrage and odd-lot tender offers (SEC full-text search + filing text), cross-exchange
+funding gaps (Hyperliquid vs Binance), spin-offs (Form 10 registrations), federal contract awards
+(USAspending.gov, matched to listed companies), and the Australian end-of-financial-year tax-loss effect
+(ASX list + Yahoo prices). Round-ups and odd lots only pay if your broker passes them through.

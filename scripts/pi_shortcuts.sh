@@ -96,6 +96,21 @@ botedge5result() {
 wlreport() { cd $BOTDIR && docker compose exec -T watchlist python -m bot.watchlist.report; }
 wllog() { cd $BOTDIR && docker compose logs --tail ${1:-40} watchlist; }
 wlrestart() { cd $BOTDIR && docker compose up -d --force-recreate watchlist && echo "Watchlist paper bot restarted."; }
+botedge6() {
+  cd $BOTDIR && rm -f journal/edge6_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round6 > journal/edge6_progress.txt 2>&1' \
+    && echo "Edge search ROUND 6 started: reverse-split round-ups, odd-lot tenders, cross-exchange funding," \
+    && echo "spin-offs, federal contracts, Australian tax-year effect. First run 2-4 hours. Check: botedge6result"
+}
+botedge6result() {
+  R=$BOTDIR/journal/edge6_report.txt; P=$BOTDIR/journal/edge6_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 6 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else
+    [ -f $R ] && cat $R && echo
+    echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 lsreport() { cd $BOTDIR && docker compose exec -T listings python -m bot.listings.report; }
 lslog() { cd $BOTDIR && docker compose logs --tail ${1:-40} listings; }
 lsrestart() { cd $BOTDIR && docker compose up -d --force-recreate listings && echo "Listing paper bot restarted."; }
@@ -189,6 +204,7 @@ botreport   performance report (DAYS=30 botreport for a month) - paste it to Cla
   botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
   botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
   wlreport                  WATCHLIST forward test: carry, IBS, earnings premium, Coinbase premium (wllog, wlrestart)
+  botedge6 / botedge6result  ROUND 6: overlooked niches (round-ups, odd lots, funding gap, ASX, contracts, spin-offs)
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)
   botedge3 / botedge3result  edge search ROUND 3 (niches): crypto new listings, altcoins, US micro-caps
