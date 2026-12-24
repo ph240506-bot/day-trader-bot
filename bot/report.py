@@ -43,7 +43,7 @@ def round_trips(fills: list[dict]) -> list[dict]:
         if b["active"] and not b["lots"]:                                               # back to flat
             trades.append({"symbol": sym, "side": b["side"], "pnl": round(b["pnl"], 2), "opened": b["opened"],
                            "closed": f["transaction_time"], "cost": round(b["cost"], 2),
-                           "fees": round(b["fees"], 2)})
+                           "fees": round(b["fees"], 2), "qty": b["opened_qty"]})
             b["active"] = False
         if remaining > 1e-9:
             if side == "sell" and not b["active"]:

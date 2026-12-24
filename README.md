@@ -221,3 +221,8 @@ Horse racing (Betfair SP files, UK + Ireland): place-market prices checked again
 implied by the win market (Harville formula), and horses whose price moved a lot from the morning to the off.
 Football (football-data.co.uk, ~20 leagues since 2013): bet365 and best-available odds checked against
 Pinnacle's margin-free odds, plus heavy favourites and draws in even games.
+
+### Monthly review (`botreview`)
+Pulls 5-minute price history around every trade and every signal from the last 30 days: how much of each
+move was captured, what holding to the close would have done, whether AI vetoes and filters blocked winners,
+and the accounts vs simply holding SPY/QQQ. Listings and watchlist reports are appended. Output: journal/review.txt.

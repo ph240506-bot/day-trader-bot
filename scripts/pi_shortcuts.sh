@@ -15,6 +15,14 @@ alias botrestart='cd $BOTDIR && docker compose up -d --force-recreate bot'   # r
 alias screstart='cd $BOTDIR && docker compose up -d --force-recreate smallcap'   # re-reads .env
 alias botupdate='cd $BOTDIR && git pull && docker compose up -d --build && echo && echo "Now running version $(cat VERSION 2>/dev/null || echo unknown)"'
 alias botversion='cat $BOTDIR/VERSION 2>/dev/null || echo unknown'
+botreview() {
+  cd $BOTDIR && echo "Building the ${DAYS:-30}-day review (pulls price history, takes a few minutes) ..."
+  docker compose exec -T -e DAYS="${DAYS:-30}" bot python -m bot.review > /dev/null
+  { echo; echo "=== Listings paper bot (Hyperliquid) ==="; docker compose exec -T listings python -m bot.listings.report 2>&1
+    echo; echo "=== Watchlist forward test ==="; docker compose exec -T watchlist python -m bot.watchlist.report 2>&1
+  } >> journal/review.txt
+  echo "Done: $BOTDIR/journal/review.txt ($(wc -l < journal/review.txt) lines). Show it with: cat ~/day-trader-bot/journal/review.txt"
+}
 botreport() { cd $BOTDIR && docker compose exec -T -e DAYS="${DAYS:-1}" bot python -m bot.report; }
 botbacktest() { cd $BOTDIR && docker compose exec -T -e DAYS="${DAYS:-90}" bot python -m bot.backtest; }
 # --- moomoo live prices (optional; set up with: bash ~/day-trader-bot/scripts/moomoo_setup.sh) ---
@@ -226,6 +234,7 @@ bottemp     live temperature (Ctrl+C to stop)
 botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
+  botreview   30-day review vs what prices allowed + SPY/QQQ, all bots in one file (journal/review.txt)
   botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
   botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
   botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
