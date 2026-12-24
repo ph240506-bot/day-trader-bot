@@ -82,3 +82,8 @@ block every quarter-second.
 
 Reports: `out/liq/liq_ethereum.txt`, `liq_base.txt`, `liq_arbitrum.txt`, and `out/base/flash_report.txt`,
 `verify_report.txt`, `who_report.txt`.
+
+## Liquidation re-check (`liq_check.py`)
+For the most valuable liquidations that looked slow, asks Aave for the borrower health factor block by block to find
+when the loan really became liquidatable. `CHAIN=ethereum python3 liq_check.py`. `run2b.sh` re-runs round 2 for Base
+and Arbitrum (enable both networks in your Alchemy app first).

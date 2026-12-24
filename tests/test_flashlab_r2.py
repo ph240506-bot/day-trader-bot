@@ -147,3 +147,37 @@ def test_liq_main_end_to_end(tmp_path, monkeypatch):
     assert len(rows) == 1 and rows[0]["delay"] == 3 and rows[0]["bucket"] == "2-10"
     assert rows[0]["bonus_usd"] == pytest.approx(100) and rows[0]["net_usd"] == pytest.approx(100 - 4)
     assert "LIQUIDATIONS ON AAVE V3 (ethereum)" in (tmp_path / "liq" / "liq_ethereum.txt").read_text()
+
+
+# ------------------------------------------------------------------ liquidation re-check
+def test_liq_check_finds_real_wait(tmp_path, monkeypatch):
+    import json as _json
+    import liq_check as LC
+    pool = liq.AAVE["ethereum"][0]
+    user = "0x" + "be" * 20
+    w = lambda v: format(v, "064x")                                                    # noqa: E731
+
+    class Chain:
+        def __init__(self, start):     # loan ends blocks >= start below health 1
+            self.start = start
+
+        def eth_call(self, to, data, block):
+            hf = 0.97e18 if block >= self.start else 1.05e18
+            return "0x" + w(0) * 5 + w(int(hf))
+
+        def call(self, method, params):
+            return {"logs": [{"address": pool, "topics": [liq.LIQ, "0x" + w(1), "0x" + w(2), "0x" + w(int(user, 16))]}]}
+
+    assert LC.real_wait(Chain(995), pool, user, 1000) == (5, False)
+    assert LC.real_wait(Chain(1000), pool, user, 1000) == (0, False)
+    assert LC.real_wait(Chain(100), pool, user, 1000) == (300, True)
+    out = tmp_path / "liq"
+    out.mkdir()
+    rows = [{"block": 1000, "tx": "0xaaa", "liquidator": "0xbot", "bucket": "2-10", "net_usd": 5000.0},
+            {"block": 1000, "tx": "0xbbb", "liquidator": "0xbot", "bucket": "block", "net_usd": 9000.0}]
+    (out / "liq_ethereum.json").write_text(_json.dumps(rows))
+    monkeypatch.setenv("FLASH_OUT", str(tmp_path))
+    monkeypatch.setenv("CHAIN", "ethereum")
+    LC.main(rpc=Chain(1000))
+    text = (out / "liq_check_ethereum.txt").read_text()
+    assert "Truly sat 2+ blocks: 0 of 1" in text and "0 (race)" in text
