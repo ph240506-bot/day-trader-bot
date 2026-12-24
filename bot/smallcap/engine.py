@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from .broker import round_price
+from . import rules
 from .catalysts import is_common_stock_symbol, triage, triage_form
 
 log = logging.getLogger("smallcap")
@@ -37,6 +38,8 @@ class Position:
     text: str = ""
     stop_oid: str | None = None     # the resting stop-loss order at Alpaca, if there is one
     stop_at_broker: float = 0.0     # the price that order is set at
+    partial_done: bool = False      # already sold part at the partial-profit level
+    realized: float = 0.0           # $ already banked from partial sales of this position
 
 
 @dataclass
@@ -99,6 +102,8 @@ class Engine:
         self.traded_today: set[str] = set()
         self.trap_today: set[str] = set()
         self.trades_today = 0
+        self.losses_today = 0
+        self._partial_retry: dict[str, float] = {}
         self.day = None
         self.halted_day = None
         self.busy: set[str] = set()          # symbols being checked right now (no duplicate work)
@@ -149,14 +154,20 @@ class Engine:
             self.watching.clear()
             self.parked.clear()
             self.trades_today = 0
+            self.losses_today = 0
             self.day_stats = {"trades": 0, "wins": 0, "pnl": 0.0, "watched": 0}
 
     async def _call(self, fn, *a, **kw):
         return await asyncio.to_thread(fn, *a, **kw)
 
+    def _done_for_day(self) -> bool:
+        return self.cfg.max_losses_per_day > 0 and self.losses_today >= self.cfg.max_losses_per_day
+
     def _slots_left(self) -> int:
         """Free slots. Only buys actually in progress count, not stocks still being checked:
         a burst of headlines must all get looked at, even if only a few can be bought."""
+        if self._done_for_day():
+            return 0
         return min(self.cfg.max_positions - len(self.positions) - self.reserved,
                    self.cfg.max_trades_per_day - self.trades_today - self.reserved)
 
@@ -215,6 +226,8 @@ class Engine:
             return "skip-sym"
         if self.halted_day == self.day:
             return "skip-halted-day"
+        if self._done_for_day():
+            return "skip-losses"
         if self._slots_left() <= 0:
             return "skip-limits"
         if self.cfg.entry_mode == "pullback" and len(self.watching) >= self.cfg.max_watch:
@@ -425,6 +438,12 @@ class Engine:
         if self._too_late(sess):
             self.journal(**base, action="skipped", reason="too close to the close")
             return "skip-late"
+        if rules.before_earliest(datetime.now(NY), self.cfg):
+            self.journal(**base, action="skipped", reason=f"before {self.cfg.earliest_entry} New York")
+            return "skip-early"
+        if self._done_for_day():
+            self.journal(**base, action="skipped", reason=f"{self.losses_today} losses today: done for the day")
+            return "skip-losses"
         # Check-and-reserve with no await in between, so parallel buys can't overshoot the limits.
         if self._slots_left() <= 0:
             self.journal(**base, action="skipped", reason="position/trade limit reached")
@@ -614,6 +633,9 @@ class Engine:
             q = quotes.get(sym)
             if not q or q.price <= 0 or (q.age_sec is not None and q.age_sec > cfg.max_quote_age_sec):
                 continue
+            if rules.before_earliest(datetime.now(NY), cfg):
+                w.high, w.started = max(w.high, q.price), time.time()   # no buying yet: just remember the high
+                continue
             step = pullback_step(w, q.price, cfg)
             if step == "abandon":
                 self.watching.pop(sym)
@@ -662,24 +684,49 @@ class Engine:
                 continue
             price = q.price
             p.high = max(p.high, price)
-            if p.high >= p.entry * (1 + self.cfg.trail_arm_pct / 100):
-                p.stop = max(p.stop, round_price(p.high * (1 - self.cfg.trail_pct / 100)))
+            stop = rules.new_stop(p, self.cfg)
+            if stop > p.stop:
+                p.stop = stop
                 await self._trail_broker_stop(p)
-            reason = None
-            if price <= p.stop:
-                if p.stop_oid:
-                    continue                # Alpaca's stop order handles this (and has likely fired already)
-                reason = "trailing stop" if p.stop > p.entry else "stop-loss"
-            elif price >= p.target:
-                reason = "target"
-            elif time.time() - p.opened > self.cfg.max_hold_min * 60:
-                reason = f"time limit {self.cfg.max_hold_min}m"
-            elif sess in ("closing", "closed"):
-                reason = "end of session"
+            reason = rules.exit_reason(p, price, time.time(), self.cfg, sess)
+            if reason in ("stop-loss", "breakeven stop", "trailing stop") and p.stop_oid:
+                continue                    # Alpaca's stop order handles this (and has likely fired already)
+            if reason == "partial":
+                if time.time() >= self._partial_retry.get(sym, 0):
+                    await self._partial(p, q, sess)
+                continue
             if reason:
                 await self._exit(p, q, reason, sess)
             else:
                 self._save()
+
+    async def _partial(self, p, q, sess):
+        """Bank part of a winner (default: half at +3%). The rest keeps running with its (breakeven) stop."""
+        n = rules.partial_qty(p, self.cfg)
+        if n <= 0:
+            p.partial_done = True
+            return
+        extended = sess not in ("regular", "closing")
+        ref = q.bid if q.bid > 0 else q.price
+        pre_sold, pre_value = await self._cancel_stop(p)          # the stop holds the shares: lift it first
+        if pre_sold > 0:
+            self._book_sale(p, pre_sold, pre_value, max(0.0, p.qty - pre_sold), "stop-loss (at Alpaca)")
+            return
+        sold = value = 0.0
+        for attempt in range(2):
+            limit = round_price(ref * (1 - self.cfg.exit_slippage_pct * (attempt + 1) / 100))
+            oid = await self._call(self.broker.limit, p.symbol, n - sold, "sell", limit, extended)
+            f, a = await self._await_fill(oid, 5)
+            sold, value = sold + f, value + f * a
+            if sold >= n - 1e-9:
+                break
+        if sold <= 0:
+            self._partial_retry[p.symbol] = time.time() + 30
+            self._save()                   # sync_stops puts the stop back next tick
+            return
+        p.partial_done = True
+        self._book_sale(p, sold, value, p.qty - sold, f"took {self.cfg.partial_fraction:.0%} at "
+                                                     f"+{self.cfg.partial_at_pct:g}%", planned=True)
 
     async def _held(self, sym):
         """Alpaca's share count for sym, or None if unknown (no broker support / API trouble)."""
@@ -753,7 +800,7 @@ class Engine:
             return
         self._book_sale(p, sold, value, remaining, reason)
 
-    def _book_sale(self, p, sold, value, remaining, reason):
+    def _book_sale(self, p, sold, value, remaining, reason, planned=False):
         """Record a sale (journal, alert, day stats) and update or close the position."""
         if sold <= 0:
             return
@@ -761,14 +808,20 @@ class Engine:
         avg = value / sold
         pnl = (avg - p.entry) * sold
         self.day_stats["pnl"] += pnl
+        total = p.realized + pnl
         if remaining <= 1e-9:
             self.day_stats["trades"] += 1
-            self.day_stats["wins"] += 1 if (avg - p.entry) > 0 else 0
+            self.day_stats["wins"] += 1 if total > 0 else 0
+            if total < 0:
+                self.losses_today += 1
+        else:
+            p.realized = total
         self.journal(symbol=p.symbol, source="exit", qty=sold, entry=p.entry, stop=p.stop, exit=round(avg, 4),
                      pnl=round(pnl, 2), action="sold" if remaining <= 0 else "partial-sell", reason=reason, text=p.text)
         self.notify.send("trade", f"SOLD {p.symbol} {'+' if pnl >= 0 else '-'}${abs(pnl):.2f} ({reason})",
                          f"Entry ${p.entry:.2f} -> exit ${avg:.2f} ({(avg / p.entry - 1) * 100:+.1f}%)"
-                         + ("" if remaining <= 0 else f"\n{remaining:g} shares still held, retrying"), 4,
+                         + ("" if remaining <= 0 else f"\n{remaining:g} shares still held, stop now ${p.stop:.2f}"
+                            if planned else f"\n{remaining:g} shares still held, retrying"), 4,
                          "white_check_mark" if pnl >= 0 else "x")
         if remaining <= 1e-9:
             self.positions.pop(p.symbol, None)

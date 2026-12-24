@@ -67,7 +67,7 @@ class SCConfig:
     position_usd: float = field(default_factory=lambda: _e("SC_POSITION_USD", 200.0, float))
     max_position_pct: float = field(default_factory=lambda: _e("SC_MAX_POSITION_PCT", 25.0, float))
     max_positions: int = field(default_factory=lambda: _e("SC_MAX_POSITIONS", 3, int))
-    max_trades_per_day: int = field(default_factory=lambda: _e("SC_MAX_TRADES_PER_DAY", 6, int))
+    max_trades_per_day: int = field(default_factory=lambda: _e("SC_MAX_TRADES_PER_DAY", 2, int))
     entry_slippage_pct: float = field(default_factory=lambda: _e("SC_ENTRY_SLIPPAGE_PCT", 1.0, float))
     exit_slippage_pct: float = field(default_factory=lambda: _e("SC_EXIT_SLIPPAGE_PCT", 1.5, float))
     fill_timeout_sec: int = field(default_factory=lambda: _e("SC_FILL_TIMEOUT_SEC", 8, int))
@@ -116,6 +116,16 @@ class SCConfig:
     # Top-gainer scanner hits are already moving and not a race against other news readers: wait longer.
     scanner_llm_timeout_sec: float = field(default_factory=lambda: _e("SC_SCANNER_LLM_TIMEOUT_SEC", 20.0, float))
     llm_required: bool = field(default_factory=lambda: _e("SC_LLM_REQUIRED", True, bool))
+
+    # December review (18 trades, 17% win rate): buys in the first hour lost most, 11 of 18 trades were up 1%+
+    # and still lost, and holding longer made it worse. Each rule switches off with 0 (or "" for the time).
+    earliest_entry: str = field(default_factory=lambda: _e("SC_EARLIEST_ENTRY", "10:00"))       # New York time
+    breakeven_at_pct: float = field(default_factory=lambda: _e("SC_BREAKEVEN_AT_PCT", 2.0, float))
+    partial_at_pct: float = field(default_factory=lambda: _e("SC_PARTIAL_AT_PCT", 3.0, float))
+    partial_fraction: float = field(default_factory=lambda: _e("SC_PARTIAL_FRACTION", 0.5, float))
+    scratch_min: int = field(default_factory=lambda: _e("SC_SCRATCH_MIN", 20, int))             # sell if not up by then
+    scratch_min_pct: float = field(default_factory=lambda: _e("SC_SCRATCH_MIN_PCT", 0.0, float))
+    max_losses_per_day: int = field(default_factory=lambda: _e("SC_MAX_LOSSES_PER_DAY", 2, int))
 
     dry_run: bool = field(default_factory=lambda: _e("SC_DRY_RUN", False, bool))
     journal_path: str = field(default_factory=lambda: _e("SC_JOURNAL_PATH", "journal/smallcap.csv"))

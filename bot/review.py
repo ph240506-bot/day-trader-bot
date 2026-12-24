@@ -246,7 +246,8 @@ class Prices:
         if df is None or df.empty:
             return
         for sym in df.index.get_level_values(0).unique():
-            d = df.xs(sym, level=0)[["open", "high", "low", "close"]].astype(float)
+            d = df.xs(sym, level=0)
+            d = d[[k for k in ("open", "high", "low", "close", "volume") if k in d]].astype(float)
             d.index = pd.to_datetime(d.index, utc=True)
             self.cache[names.get(sym, sym)] = d
 

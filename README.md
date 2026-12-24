@@ -226,3 +226,9 @@ Pinnacle's margin-free odds, plus heavy favourites and draws in even games.
 Pulls 5-minute price history around every trade and every signal from the last 30 days: how much of each
 move was captured, what holding to the close would have done, whether AI vetoes and filters blocked winners,
 and the accounts vs simply holding SPY/QQQ. Listings and watchlist reports are appended. Output: journal/review.txt.
+
+### Small-cap rules from the December review (v9.34)
+No buys before 10:00 New York (`SC_EARLIEST_ENTRY`), stop to breakeven at +2% (`SC_BREAKEVEN_AT_PCT`), sell half at +3%
+(`SC_PARTIAL_AT_PCT`, `SC_PARTIAL_FRACTION`), sell if not up after 20 minutes (`SC_SCRATCH_MIN`), at most 2 buys a day
+(`SC_MAX_TRADES_PER_DAY`) and done for the day after 2 losses (`SC_MAX_LOSSES_PER_DAY`). Set any to 0 (or the time to empty)
+to switch it off. `botreplay` replays the last 30 days with old rules vs each new rule.

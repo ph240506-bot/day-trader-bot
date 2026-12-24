@@ -84,6 +84,9 @@ def cfg(tmp_path, **kw):
     c.journal_path = str(tmp_path / "smallcap.csv")
     c.fill_timeout_sec = 1
     c.entry_mode = "immediate"
+    # these tests cover the original behaviour; the December-review rules have their own tests
+    c.earliest_entry, c.breakeven_at_pct, c.partial_at_pct, c.scratch_min = "", 0, 0, 0
+    c.max_trades_per_day, c.max_losses_per_day = 6, 0
     for k, v in kw.items():
         setattr(c, k, v)
     return c

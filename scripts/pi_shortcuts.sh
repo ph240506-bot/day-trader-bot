@@ -20,8 +20,12 @@ botreview() {
   docker compose exec -T -e DAYS="${DAYS:-30}" bot python -m bot.review > /dev/null
   { echo; echo "=== Listings paper bot (Hyperliquid) ==="; docker compose exec -T listings python -m bot.listings.report 2>&1
     echo; echo "=== Watchlist forward test ==="; docker compose exec -T watchlist python -m bot.watchlist.report 2>&1
-  } >> journal/review.txt
-  echo "Done: $BOTDIR/journal/review.txt ($(wc -l < journal/review.txt) lines). Show it with: cat ~/day-trader-bot/journal/review.txt"
+  } | docker compose exec -T bot sh -c 'cat >> journal/review.txt'
+  echo "Done ($(wc -l < journal/review.txt) lines). Show it with: cat ~/day-trader-bot/journal/review.txt"
+}
+botreplay() {
+  cd $BOTDIR && echo "Replaying the small-cap bot's last ${DAYS:-30} days with old vs new rules (a few minutes) ..."
+  docker compose exec -T -e DAYS="${DAYS:-30}" bot python -m bot.smallcap.replay
 }
 botreport() { cd $BOTDIR && docker compose exec -T -e DAYS="${DAYS:-1}" bot python -m bot.report; }
 botbacktest() { cd $BOTDIR && docker compose exec -T -e DAYS="${DAYS:-90}" bot python -m bot.backtest; }
@@ -235,6 +239,7 @@ botrestart  restart main bot         screstart  restart small-cap bot
 botupdate   install an update (after pushing from your Mac)
 botreport   performance report (DAYS=30 botreport for a month) - paste it to Claude
   botreview   30-day review vs what prices allowed + SPY/QQQ, all bots in one file (journal/review.txt)
+  botreplay   small-cap: last 30 days replayed with old rules vs each new rule (journal/replay.txt)
   botedge4 / botedge4result  edge search ROUND 4: everything left incl. Google TimesFM (3-4 h first run)
   botedge4b / botedge4bresult  ROUND 4b: Instagram reel strategies + funding re-run (~30 min)
   botedge5 / botedge5result  ROUND 5: every remaining likely edge (17 ideas, 2-4 h)
