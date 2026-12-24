@@ -8,6 +8,11 @@ SAME rule functions the live bot uses (bot/smallcap/rules.py). Then compares:
 5-minute bars are coarse (the live bot checks every 2 seconds) and fills here assume 0.5% slippage each way,
 so treat the totals as a comparison between settings, not an exact P&L.
 
+Also tests the OPPOSITE trade, research only ("short the fade"): every stock that was up 8%+ when the bot saw it,
+shorted after 10am the first time a 5-minute bar closes below the day's VWAP, stop 1% above the day's high
+(never more than 10% away), bought back at 3:55pm. Split by AI-approved and by whether Alpaca lets you
+borrow the stock TODAY (borrow status changes daily, so that column is only a rough guide).
+
     Pi: botreplay        (DAYS=30 by default)   -> journal/replay.txt
 """
 import math
@@ -167,6 +172,108 @@ def apply_brakes(trades, c):
     return out
 
 
+# ---------------------------------------------------------------- short the fade (research only)
+SHORT_FROM, SHORT_LAST, SHORT_EXIT = 600, 840, 955          # 10:00, 14:00, 15:55 New York (minutes)
+SHORT_MIN_GAP, SHORT_STOP_OVER_HIGH, SHORT_MAX_STOP = 8.0, 1.0, 10.0
+
+
+def fade_signals(rows):
+    """First sighting per stock per New York day of a stock up SHORT_MIN_GAP%+ -> [(time, symbol, price, ai_ok)]."""
+    first, ai_ok = {}, set()
+    for r in rows:
+        t, sym = _ts(r.get("time")), r.get("symbol")
+        try:
+            gap, px = float(r.get("gap_pct") or 0), float(r.get("price") or 0)
+        except ValueError:
+            continue
+        if t is None or not sym or px <= 0:
+            continue
+        key = (sym, t.astimezone(NY).date())
+        if r.get("ai") == "strong":
+            ai_ok.add(key)
+        if gap >= SHORT_MIN_GAP and key not in first:
+            first[key] = (t, sym, px)
+    return sorted((t, s, px, (s, t.astimezone(NY).date()) in ai_ok) for (s, _), (t, _, px) in first.items())
+
+
+def short_fade(t0, sym, bars, equity, c, slip=SLIP):
+    """One stock -> short trade dict, or None if it never fell below VWAP in the entry window."""
+    if bars is None or bars.empty or "volume" not in bars:
+        return None
+    d0 = t0.astimezone(NY).replace(hour=4, minute=0, second=0, microsecond=0)
+    day = bars[(bars.index >= d0) & (bars.index < d0 + timedelta(hours=16))]
+    pv = v = 0.0
+    high, p = 0.0, None
+    for ts, b in day.iterrows():
+        m = ts.astimezone(NY).hour * 60 + ts.astimezone(NY).minute
+        if p is None:
+            pv += (b.high + b.low + b.close) / 3 * b.volume
+            v += b.volume
+            high = max(high, b.high)
+            if ts < t0 or m < SHORT_FROM or v <= 0:
+                continue
+            if m > SHORT_LAST:
+                return None
+            if b.close < pv / v:
+                entry = b.close * (1 - slip)
+                stop = min(high * (1 + SHORT_STOP_OVER_HIGH / 100), entry * (1 + SHORT_MAX_STOP / 100))
+                dollars = min(c.position_usd, equity * c.max_position_pct / 100)
+                qty = min(math.floor(dollars / entry), math.floor(equity * c.risk_per_trade_pct / 100 / max(stop - entry, 1e-6)))
+                if qty < 1:
+                    return None
+                p = {"symbol": sym, "entry_t": ts, "entry": entry, "stop": stop, "qty": qty}
+            continue
+        if b.high >= p["stop"]:
+            return _short_done(p, ts, p["stop"] * (1 + slip), "stop above the high")
+        if m >= SHORT_EXIT:
+            return _short_done(p, ts, b.close * (1 + slip), "bought back at 3:55pm")
+    return _short_done(p, day.index[-1], day.close.iloc[-1] * (1 + slip), "data end") if p else None
+
+
+def _short_done(p, ts, exit_px, why):
+    pnl = (p["entry"] - exit_px) * p["qty"]
+    return {"symbol": p["symbol"], "entry_t": p["entry_t"], "exit_t": ts, "pnl": pnl,
+            "pct": pnl / (p["entry"] * p["qty"]) * 100, "why": why}
+
+
+def borrowable(symbols, key, secret):
+    """Stocks Alpaca says are shortable AND easy to borrow right now."""
+    try:
+        from alpaca.trading.client import TradingClient
+        tc = TradingClient(key, secret, paper=True)
+    except Exception:
+        return set()
+    ok = set()
+    for s in symbols:
+        try:
+            a = tc.get_asset(s)
+            if getattr(a, "shortable", False) and getattr(a, "easy_to_borrow", False):
+                ok.add(s)
+        except Exception:
+            pass
+    return ok
+
+
+def short_section(fsigs, prices, c, equity, etb):
+    trades = [(t, ai) for t0, s, px, ai in fsigs
+              for t in [short_fade(t0, s, prices.get(s), equity, c)] if t]
+    double = [t for t0, s, px, ai in fsigs for t in [short_fade(t0, s, prices.get(s), equity, c, SLIP * 2)] if t]
+    rows = [("Every +8% stock the bot saw", [t for t, _ in trades]),
+            ("  ...same, with double slippage", double),
+            ("Only AI-approved ones", [t for t, ai in trades if ai]),
+            ("Only ones borrowable today", [t for t, _ in trades if t["symbol"] in etb]),
+            ("AI-approved AND borrowable today", [t for t, ai in trades if ai and t["symbol"] in etb])]
+    out = ["", f"SHORT THE FADE (research only, not traded): {len(fsigs)} stocks seen up {SHORT_MIN_GAP:.0f}%+",
+           "  Short after 10am on the first 5-min close below VWAP, stop 1% over the day's high, buy back 3:55pm."]
+    out += [summary_row(n, t) for n, t in rows]
+    allt = [t for t, _ in trades]
+    if allt:
+        why = pd.Series([t["why"] for t in allt]).value_counts()
+        out.append("  How they ended: " + ", ".join(f"{k} {v}" for k, v in why.items()))
+        out.append(f"  Borrowable today: {len(etb)} of {len({t['symbol'] for t in allt})} stocks that triggered")
+    return out
+
+
 def variants(c):
     old = replace(c, earliest_entry="", breakeven_at_pct=0.0, partial_at_pct=0.0, scratch_min=0,
                   max_trades_per_day=6, max_losses_per_day=0)
@@ -216,10 +323,18 @@ def main():
     out += ["", "  Trades under ALL (your current settings):"]
     for t in sorted(results["ALL (your current settings)"], key=lambda t: t["entry_t"]):
         out.append(f"    {t['entry_t'].astimezone(NY):%m-%d %H:%M} {t['symbol']:6} {t['pct']:+6.2f}% {money(t['pnl']):>8}  {t['why']}")
+    fsigs = fade_signals(rows)
+    px.load(sorted({s for _, s, _, _ in fsigs}))
+    trig = {t["symbol"] for t0, s, p_, ai in fsigs for t in [short_fade(t0, s, px.get(s), equity, c)] if t}
+    print(f"Short-the-fade test: {len(fsigs)} stocks, checking which {len(trig)} are borrowable ...", flush=True)
+    short_lines = short_section(fsigs, px, c, equity, borrowable(sorted(trig), c.alpaca_key, c.alpaca_secret))
     old = results["Old settings (before this update)"]
     reasons = pd.Series([t["why"] for t in old]).value_counts() if old else pd.Series(dtype=int)
     if len(reasons):
         out.append("  How old-settings trades ended: " + ", ".join(f"{k} {v}" for k, v in reasons.items()))
+    out += short_lines
+    out += ["  Shorting needs a $2,000+ account at Alpaca, hard-to-borrow stocks often can't be shorted at all,",
+            "  and a small cap can squeeze far past a stop. A good row here is a reason to paper-test, nothing more."]
     text = "\n".join(out)
     open(os.path.join(os.path.dirname(c.journal_path) or ".", "replay.txt"), "w").write(text + "\n")
     print(text)

@@ -93,11 +93,43 @@ def test_full_replay_offline(monkeypatch, tmp_path):
         day -= timedelta(days=1)
     b = bars_ny(day, "09:35", _spike_fade())
     j = tmp_path / "smallcap.csv"
-    j.write_text("time,symbol,source,ai,rule,price,action,reason\n"
-                 f"{b.index[0].isoformat()},AAA,news,strong,strong,4.0,watching,FDA\n")
+    j.write_text("time,symbol,source,ai,rule,price,gap_pct,action,reason\n"
+                 f"{b.index[0].isoformat()},AAA,news,strong,strong,4.0,12,watching,FDA\n")
     monkeypatch.setenv("SC_JOURNAL_PATH", str(j))
     monkeypatch.setattr(RP.Prices, "__init__", lambda self, *a: setattr(self, "cache", {}))
     monkeypatch.setattr(RP.Prices, "load", lambda self, syms: self.cache.update({"AAA": b}))
+    monkeypatch.setattr(RP, "borrowable", lambda syms, k, s: set(syms))
     RP.main()
     text = (tmp_path / "replay.txt").read_text()
     assert "Old settings" in text and "ALL (your current settings)" in text and "1 AI-approved" in text
+    assert "SHORT THE FADE" in text and "borrowable today" in text
+
+
+def test_fade_signals_need_8pct_and_track_ai():
+    t = datetime(2026, 12, 15, 14, 40, tzinfo=timezone.utc).isoformat()
+    rows = [{"time": t, "symbol": "AAA", "action": "filtered", "gap_pct": "12", "price": "4"},
+            {"time": t, "symbol": "AAA", "action": "watching", "ai": "strong", "gap_pct": "12", "price": "4"},
+            {"time": t, "symbol": "BBB", "action": "filtered", "gap_pct": "5", "price": "3"},
+            {"time": t, "symbol": "CCC", "action": "pass", "ai": "weak", "gap_pct": "20", "price": "3"}]
+    got = {s: ai for _, s, _, ai in RP.fade_signals(rows)}
+    assert got == {"AAA": True, "CCC": False}
+
+
+def _day(path_pre, path_after):
+    """Pre-market/early bars from 9:30 then bars from 10:00 on, ending after 3:55pm."""
+    pre = bars_ny(D, "09:30", path_pre, vol=20000)
+    rest = bars_ny(D, "10:00", path_after + [path_after[-1]] * (80 - len(path_after)), vol=20000)
+    return pd.concat([pre, rest])
+
+
+def test_short_fade_wins_when_it_fades_and_stops_when_it_squeezes():
+    c = cfg()
+    fade = _day([4.0, 4.6, 4.8, 4.7, 4.5, 4.4], [4.3, 4.1, 4.0, 3.9, 3.8, 3.7, 3.6])
+    t = RP.short_fade(fade.index[0], "AAA", fade, 600, c)
+    assert t and t["pnl"] > 0 and t["why"] == "bought back at 3:55pm"
+    assert t["entry_t"].astimezone(NY).hour == 10                     # no short before 10am
+    squeeze = _day([4.0, 4.6, 4.8, 4.7, 4.5, 4.4], [4.3, 4.2, 4.6, 5.0, 5.4])
+    s = RP.short_fade(squeeze.index[0], "AAA", squeeze, 600, c)
+    assert s and s["pnl"] < 0 and s["why"] == "stop above the high"
+    up = _day([4.0, 4.2, 4.4, 4.6, 4.8, 5.0], [5.2, 5.4, 5.6, 5.8])   # never below VWAP: no trade
+    assert RP.short_fade(up.index[0], "AAA", up, 600, c) is None
