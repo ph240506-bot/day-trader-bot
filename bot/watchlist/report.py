@@ -9,6 +9,7 @@ EXPECT = {
     "ibs": "backtest 2022-now: +1.9 bp/day vs holding (not statistically strong)",
     "earnings": "backtest 2022-now: +13.8 bp/day vs SPY (not statistically strong)",
     "coinbase": "backtest 2024-now: +5.2 bp/day (not statistically strong)",
+    "delist": "backtest: strong 2024-now (+93 bp/day) but weak before, so only this forward test can confirm it",
 }
 
 
@@ -66,7 +67,17 @@ def main(path="journal/watchlist_state.json"):
     print(f"  {_stats([t['net'] for t in cb['trades']])}")
     if cb["open"]:
         print(f"  open: {'long' if cb['open']['side'] > 0 else 'short'} BTC at {cb['open']['entry']:,.0f}")
-    print(f"  {EXPECT['coinbase']}")
+    print(f"  {EXPECT['coinbase']}\n")
+
+    dl = st.get("delist", {"open": [], "trades": [], "skipped": []})
+    print("BINANCE DELISTING SHORTS (Hyperliquid perps, until the day before delisting)")
+    print(f"  {_stats([t['net'] for t in dl['trades']])}")
+    for p in dl["open"]:
+        left = (p["close_ms"] - datetime.now(timezone.utc).timestamp() * 1000) / 86_400_000
+        print(f"  short {p['coin']} at {p['entry']:g}, closes in {left:.1f} days")
+    if dl["skipped"]:
+        print(f"  not on Hyperliquid (skipped): {', '.join(dl['skipped'][-10:])}")
+    print(f"  {EXPECT['delist']}")
     if st.get("errors"):
         print("\nFeeds with problems (retrying every 5 min):")
         for k, v in st["errors"].items():

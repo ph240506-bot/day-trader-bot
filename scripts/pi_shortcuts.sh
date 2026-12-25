@@ -123,6 +123,12 @@ botedge6result() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+frankcheck() { cd $BOTDIR && docker compose exec -T watchlist python -m bot.watchlist.franking check; }
+franktook() {
+  [ -z "$2" ] && { echo "Usage: franktook CODE SHARES   e.g. franktook CBA 33"; return 1; }
+  cd $BOTDIR && docker compose exec -T watchlist python -m bot.watchlist.franking took "$1" "$2"
+}
+frankreport() { cd $BOTDIR && docker compose exec -T watchlist python -m bot.watchlist.franking report; }
 botedge8() {
   cd $BOTDIR && rm -f journal/edge8_report.txt
   docker compose exec -d bot sh -c 'python -m bot.edge.round8 > journal/edge8_progress.txt 2>&1' \
@@ -259,6 +265,8 @@ botreport   performance report (DAYS=30 botreport for a month) - paste it to Cla
   wlreport                  WATCHLIST forward test: carry, IBS, earnings premium, Coinbase premium (wllog, wlrestart)
   botedge6 / botedge6result  ROUND 6: overlooked niches (round-ups, odd lots, funding gap, ASX, contracts, spin-offs)
   botbetfair / botbetfairresult  Horse racing: do longshots win less than their Betfair Starting Price says?
+  frankcheck  upcoming franked dividends the alert sees, with estimated profit per trade
+  franktook CBA 33   record a franking trade you placed (credits ledger)   frankreport  this tax year's credits
   botedge8 / botedge8result  ROUND 8: franking, ASIC shorts, stablecoins, delistings, ETF close, bonds, AFL/NRL
   botedge7 / botedge7result  ROUND 7: place vs win market, steamers/drifters, football soft books vs Pinnacle
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)

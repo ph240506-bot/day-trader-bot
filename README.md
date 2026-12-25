@@ -239,3 +239,13 @@ rest), stablecoin dips on Binance, shorting coins Binance announces it will deli
 close (SPY/QQQ/IWM), bond month-end (TLT/IEF), and AFL/NRL closing-odds biases. Share purchase plans are a manual
 how-to (see the edges guide), not a backtest.
 
+### Franking alerts (`frankcheck`, `franktook`, `frankreport`)
+Round 8's K1 passed every test: buy a franked ASX payer at the close before ex-dividend, sell at the ex-day open, and
+claim the franking credit at tax time. The watchlist service now sends a phone alert around 11am Melbourne time on the
+buy day (with shares, credit, usual extra price drop, brokerage and estimated profit) and a sell reminder at 9:45am.
+It never trades. Record trades with `franktook CODE SHARES`; `frankreport` tracks credits against the $5,000
+small-shareholder limit. Settings: FRANK_POSITION, FRANK_BROKERAGE, FRANK_MIN_PROFIT, FRANK_CODES. If the dividends
+page can't be read, add rows to journal/franking_manual.csv: `CBA,2027-02-18,2.25,100`.
+
+The watchlist also paper-shorts new Binance delistings on Hyperliquid (round 8's D2) as a forward test.
+

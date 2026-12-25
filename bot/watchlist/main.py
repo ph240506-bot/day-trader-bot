@@ -7,6 +7,7 @@ from ..config import Config
 from ..notify import Notifier
 from .engine import Engine
 from .feeds import LiveData
+from .franking import Franking
 
 
 def sec_fetcher():
@@ -31,9 +32,14 @@ def main():
         notify = None
     os.makedirs("journal", exist_ok=True)
     eng = Engine(LiveData(), "journal/watchlist_state.json", notify, sec=sec_fetcher(), log=log.info)
-    log.info("watchlist forward-test paper bot started")
+    frank = Franking("journal/franking_state.json", notify, log=log.info)
+    log.info("watchlist forward-test paper bot started (+ franking alerts)")
     while True:
         eng.tick()
+        try:
+            frank.tick()
+        except Exception as e:                 # alerts failing never stop the paper tests
+            log.info(f"franking alerts: {e}")
         time.sleep(int(os.getenv("WL_POLL_SEC", "300")))
 
 

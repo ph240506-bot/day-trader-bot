@@ -57,6 +57,29 @@ class LiveData:
     def hl_mid(self, coin) -> float:
         return float(_req(HL, {"type": "allMids"})[coin])
 
+    def hl_mids(self) -> dict:
+        return {k: float(v) for k, v in _req(HL, {"type": "allMids"}).items() if not k.startswith("@")}
+
+    # ---------------------------------------------------------------- Binance announcements
+    def binance_delistings(self) -> list:
+        """[(announcement ms, delisting yyyymmdd or 0, [bases])], newest page only."""
+        from ..edge.r8_data import CMS_URLS, parse_delist
+        last = None
+        for tmpl in CMS_URLS:
+            try:
+                got = _req(tmpl.format(page=1), headers={"clienttype": "web", "lang": "en"})
+                arts = got["data"]["catalogs"][0]["articles"]
+            except Exception as e:
+                last = e
+                continue
+            out = []
+            for a in arts:
+                bases, when = parse_delist(a.get("title", ""))
+                if bases and a.get("releaseDate"):
+                    out.append((int(a["releaseDate"]), when, bases))
+            return out
+        raise RuntimeError(f"Binance announcements: {last}")
+
     # ---------------------------------------------------------------- Alpaca
     def bars(self, symbols, timeframe, start: datetime, end: datetime) -> dict:
         """{symbol: [{t (UTC datetime), o, h, l, c}]} from Alpaca's SIP feed (data only)."""

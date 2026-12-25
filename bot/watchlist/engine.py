@@ -7,6 +7,8 @@ they were designed. Nothing here can place a real order.
             at a later 15:55 check above 50%
   earnings  buy 3 sessions before a big stock's expected earnings date, sell 1 after, vs SPY
   coinbase  Coinbase premium 2+ sd above (below) its 30-day norm -> long (short) BTC for 24 hours
+  delist    Binance announces a delisting -> paper-short the coin on Hyperliquid (if it has a perp) until the
+            day before the delisting (7 days if no date; 14 max), funding counted (round 8's D2)
 """
 import json
 import os
@@ -22,6 +24,7 @@ CARRY_NOTIONAL = {"BTC": 500.0, "ETH": 500.0}
 CARRY_FEE = 0.0007 + 0.00045                 # Hyperliquid spot taker + perp taker, per side
 ETF_COST = {"SPY": 0.5e-4, "QQQ": 0.5e-4, "IWM": 0.75e-4, "DIA": 0.75e-4}
 STOCK_COST, BTC_COST = 3e-4, 0.0012
+DELIST_NOTIONAL, DELIST_FEE = 200.0, 0.00045
 
 
 def bday_add(d, n):
@@ -48,6 +51,7 @@ class Engine:
         self.state.setdefault("earnings", {"last_day": None, "schedule": {}, "refreshed": None, "pending": [],
                                            "open": [], "trades": []})
         self.state.setdefault("coinbase", {"last_hour": None, "open": None, "pending": None, "trades": []})
+        self.state.setdefault("delist", {"seen": None, "last_check": 0, "open": [], "trades": [], "skipped": []})
         self.state.setdefault("errors", {})
 
     def save(self):
@@ -69,7 +73,7 @@ class Engine:
         if not self.state["started"]:
             self.state["started"] = now.isoformat()
         for name, fn in (("carry", self.carry), ("coinbase", self.coinbase), ("ibs", self.ibs),
-                         ("earnings", self.earnings)):
+                         ("earnings", self.earnings), ("delist", self.delist)):
             try:
                 fn(now)
                 self.state["errors"].pop(name, None)
@@ -251,3 +255,51 @@ class Engine:
             e = datetime.fromisoformat(exp).date()
             if sym not in held and bday_add(e, -3) == nxt:
                 st["pending"].append({"sym": sym, "expected": exp, "exit_day": bday_add(e, 1).isoformat()})
+
+    # ---------------------------------------------------------------- Binance delistings (hourly)
+    def delist(self, now):
+        st = self.state["delist"]
+        now_ms = int(now.timestamp() * 1000)
+        if st["open"]:
+            keep = []
+            for p in st["open"]:
+                if now_ms >= p["close_ms"]:
+                    exit_px = self.data.hl_mid(p["coin"])
+                    fund = sum(r for t, r in self.data.hl_funding(p["coin"], p["open_ms"]) if t <= now_ms)
+                    net = -(exit_px / p["entry"] - 1) + fund - 2 * DELIST_FEE
+                    st["trades"].append({"coin": p["coin"], "net": net, "funding": fund,
+                                         "days": (now_ms - p["open_ms"]) / 86_400_000})
+                    self._say("Watchlist: delisting short", f"{p['coin']} closed {net * 100:+.2f}% "
+                              f"(funding {fund * 100:+.2f}%)")
+                else:
+                    keep.append(p)
+            st["open"] = keep
+        if now_ms - st["last_check"] < H:
+            return
+        st["last_check"] = now_ms
+        ann = self.data.binance_delistings()
+        keys = [f"{a[0]}:{b}" for a in ann for b in a[2]]
+        if st["seen"] is None:                       # first run: only trade announcements made from now on
+            st["seen"] = keys
+            return
+        new = [(a, b) for a in ann for b in a[2] if f"{a[0]}:{b}" not in st["seen"]]
+        if not new:
+            return
+        mids = self.data.hl_mids()
+        for (ms, when, _), base in new:
+            st["seen"].append(f"{ms}:{base}")
+            held = {p["coin"] for p in st["open"]}
+            if base not in mids or base in held:
+                st["skipped"].append(base)
+                continue
+            if when:
+                close = int(datetime.strptime(str(when), "%Y%m%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+            else:
+                close = now_ms + 7 * 86_400_000
+            close = min(close, now_ms + 14 * 86_400_000)
+            if close <= now_ms:
+                continue
+            st["open"].append({"coin": base, "entry": mids[base], "open_ms": now_ms, "close_ms": close})
+            self._say("Watchlist: delisting short", f"paper-short {base} at {mids[base]:g} (Binance delisting)")
+        st["seen"] = st["seen"][-2000:]
+
