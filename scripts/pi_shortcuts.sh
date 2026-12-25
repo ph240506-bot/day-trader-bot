@@ -123,6 +123,19 @@ botedge6result() {
     echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
   fi
 }
+botedge8() {
+  cd $BOTDIR && rm -f journal/edge8_report.txt
+  docker compose exec -d bot sh -c 'python -m bot.edge.round8 > journal/edge8_progress.txt 2>&1' \
+    && echo "Edge search ROUND 8 started: franking, ASIC shorts, stablecoins, delistings, ETF close, bonds, AFL/NRL." \
+    && echo "First run downloads a lot: 2-4 hours. Check: botedge8result"
+}
+botedge8result() {
+  R=$BOTDIR/journal/edge8_report.txt; P=$BOTDIR/journal/edge8_progress.txt
+  if grep -q "^FAILED" $P 2>/dev/null; then echo "Round 8 crashed. Send Claude this:"; tail -25 $P
+  elif [ -f $R ] && ! grep -q "STILL RUNNING" $R; then cat $R
+  else echo "Still running. Latest progress:"; tail -3 $P 2>/dev/null
+  fi
+}
 botbetfair() {
   cd $BOTDIR && rm -f journal/edge_betfair_report.txt
   docker compose exec -d bot sh -c 'python -m bot.edge.betfair > journal/edge_betfair_progress.txt 2>&1' \
@@ -246,6 +259,7 @@ botreport   performance report (DAYS=30 botreport for a month) - paste it to Cla
   wlreport                  WATCHLIST forward test: carry, IBS, earnings premium, Coinbase premium (wllog, wlrestart)
   botedge6 / botedge6result  ROUND 6: overlooked niches (round-ups, odd lots, funding gap, ASX, contracts, spin-offs)
   botbetfair / botbetfairresult  Horse racing: do longshots win less than their Betfair Starting Price says?
+  botedge8 / botedge8result  ROUND 8: franking, ASIC shorts, stablecoins, delistings, ETF close, bonds, AFL/NRL
   botedge7 / botedge7result  ROUND 7: place vs win market, steamers/drifters, football soft books vs Pinnacle
   lsreport                  NEW-LISTING SHORT paper bot: results vs the backtest (lslog = its log, lsrestart)
   botshortcheck / botshortresult  reality check: shorting new crypto listings (perps, funding, stops)

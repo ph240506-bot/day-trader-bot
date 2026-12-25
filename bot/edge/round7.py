@@ -13,7 +13,8 @@ bet365 and the best price available, collected at the same moment):
   F2  The same using the best price across all bookmakers (needs many accounts; an upper bound).
   F3  Back heavy favourites (Pinnacle fair odds under 1.4) at Pinnacle.
   F4  Back the draw at Pinnacle in evenly matched games.
-Same rules as every round: fixed in advance, qualify on 2016-2021, one look at 2022-now.
+Fixed in advance. Football: qualify on 2016-2021, one look at 2022-now. Racing (Betfair files start Feb 2023):
+qualify on 2023-2024, one look at 2025-now.
 
     python -m bot.edge.round7      (Pi: botedge7 / botedge7result). First run ~2-3 hours (downloads).
 """
@@ -121,7 +122,7 @@ def racing_hyps(win, place, cal):
             hyps.append(R.series_hyp(hid, title, "place vs win market (Harville)", cal,
                                      bets_series(t["day"].to_numpy()[m], cal,
                                                  lambda mult, o=o, w=w, fn=fn: fn(o, w, c * mult)),
-                                     kind="levels", ann=365))
+                                     kind="levels", ann=365, split=R.HL_SPLIT))
     ok = (win["mvol"] >= MIN_MORNING_VOL) & (win["mwap"] > 1.01)
     for hid, title, m, fn in [
             ("B7", "Back steamers (BSP <= 0.7 x morning price)", ok & (win["bsp"] <= STEAM * win["mwap"]), back),
@@ -129,7 +130,7 @@ def racing_hyps(win, place, cal):
         o, w = win["bsp"][m], win["won"][m]
         hyps.append(R.series_hyp(hid, title, "morning-to-off price moves", cal,
                                  bets_series(win["day"][m], cal, lambda mult, o=o, w=w, fn=fn: fn(o, w, c * mult)),
-                                 kind="levels", ann=365))
+                                 kind="levels", ann=365, split=R.HL_SPLIT))
     return hyps
 
 

@@ -51,7 +51,7 @@ def _races(seed, place_bias, steam_bias, days=3650):
     """Fake win + place markets. place_bias: place prices too long for favourites. steam_bias: steamers
     win more often than their final price says."""
     rng = np.random.default_rng(seed)
-    cal = [int(x) for x in pd.date_range("2016-01-01", periods=days).strftime("%Y%m%d")]
+    cal = [int(x) for x in pd.date_range("2020-06-01", periods=days).strftime("%Y%m%d")]
     W = {k: [] for k in ("day", "ev", "sel", "bsp", "won", "mwap", "mvol", "dt")}
     P = {k: [] for k in W}
     ev = sel = 0
@@ -80,14 +80,14 @@ def _races(seed, place_bias, steam_bias, days=3650):
 
 
 def test_place_join_and_planted_edges():
-    win, place, cal = _races(1, True, True, days=2600)
+    win, place, cal = _races(1, True, True, days=2300)
     t = S.place_table(win, place)
     assert len(t) == len(win["day"]) and set(t["k"]) == {3}
     hyps = S.racing_hyps(win, place, cal)
     decide(hyps)
     got = {h.id: h.edge for h in hyps}
     assert got["B5"] and got["B7"], [(h.id, h.dev, h.hold) for h in hyps]
-    win2, place2, cal2 = _races(2, False, False, days=2600)
+    win2, place2, cal2 = _races(2, False, False, days=2300)
     hyps2 = S.racing_hyps(win2, place2, cal2)
     decide(hyps2)
     assert not any(h.edge for h in hyps2)

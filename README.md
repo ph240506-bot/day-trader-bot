@@ -232,3 +232,10 @@ No buys before 10:00 New York (`SC_EARLIEST_ENTRY`), stop to breakeven at +2% (`
 (`SC_PARTIAL_AT_PCT`, `SC_PARTIAL_FRACTION`), sell if not up after 20 minutes (`SC_SCRATCH_MIN`), at most 2 buys a day
 (`SC_MAX_TRADES_PER_DAY`) and done for the day after 2 losses (`SC_MAX_LOSSES_PER_DAY`). Set any to 0 (or the time to empty)
 to switch it off. `botreplay` replays the last 30 days with old rules vs each new rule.
+
+### Round 8 (`botedge8`): local, small and awkward niches
+Franking-credit dividend capture on fully franked ASX payers, ASIC short positions (most-shorted ASX stocks vs the
+rest), stablecoin dips on Binance, shorting coins Binance announces it will delist, leveraged-ETF rebalancing into the
+close (SPY/QQQ/IWM), bond month-end (TLT/IEF), and AFL/NRL closing-odds biases. Share purchase plans are a manual
+how-to (see the edges guide), not a backtest.
+

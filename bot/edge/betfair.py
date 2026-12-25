@@ -10,7 +10,7 @@ Rules, fixed before looking (win markets, UK + Ireland + Australia if published)
   B3  lay every horse with BSP between 15 and 50 (you win the $1 stake unless it wins)
   B4  lay every horse with BSP over 50 (you win the $1 stake unless it wins)
 Each is $1 a bet, after 5% commission on winnings (doubled for the "still positive at double costs" check).
-Qualify on 2016-2021, one look at 2022-now, like every round.
+Betfair's free files start in Feb 2023: rules are chosen on 2023-2024 and judged once on 2025-now.
 
     python -m bot.edge.betfair      (Pi: botbetfair / botbetfairresult). First run ~1-2 hours (downloads).
 """
@@ -179,13 +179,13 @@ def main():
     fav = favourites(data["ev"], data["bsp"])
     bsp = data["bsp"]
     hyps = [R.series_hyp("B1", "Back the favourite (lowest BSP) in every race", "favourite-longshot bias",
-                         cal, rule_series(data, fav, 1, cal), kind="levels", ann=365),
+                         cal, rule_series(data, fav, 1, cal), kind="levels", ann=365, split=R.HL_SPLIT),
             R.series_hyp("B2", "Back every horse with BSP under 2.0", "favourite-longshot bias",
-                         cal, rule_series(data, bsp < 2.0, 1, cal), kind="levels", ann=365),
+                         cal, rule_series(data, bsp < 2.0, 1, cal), kind="levels", ann=365, split=R.HL_SPLIT),
             R.series_hyp("B3", "Lay every horse with BSP 15-50 ($1 backer's stake)", "favourite-longshot bias",
-                         cal, rule_series(data, (bsp >= 15) & (bsp <= 50), -1, cal), kind="levels", ann=365),
+                         cal, rule_series(data, (bsp >= 15) & (bsp <= 50), -1, cal), kind="levels", ann=365, split=R.HL_SPLIT),
             R.series_hyp("B4", "Lay every horse with BSP over 50 ($1 backer's stake)", "favourite-longshot bias",
-                         cal, rule_series(data, bsp > 50, -1, cal), kind="levels", ann=365)]
+                         cal, rule_series(data, bsp > 50, -1, cal), kind="levels", ann=365, split=R.HL_SPLIT)]
     meta = {"version": f"{version} BETFAIR RACING (favourite-longshot bias at Starting Price)",
             "when": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "took": f"took {(time.time() - started) / 60:.0f} min",

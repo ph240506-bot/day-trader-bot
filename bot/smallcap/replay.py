@@ -247,7 +247,8 @@ def borrowable(symbols, key, secret):
     for s in symbols:
         try:
             a = tc.get_asset(s)
-            if getattr(a, "shortable", False) and getattr(a, "easy_to_borrow", False):
+            status = str(getattr(a, "borrow_status", "") or "").lower()
+            if getattr(a, "shortable", False) and "easy" in status:
                 ok.add(s)
         except Exception:
             pass
